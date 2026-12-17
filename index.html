@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tracker</title>
+<meta name="description" content="Tracking für Gym, Laufen und Ernährung">
+<!-- Sicherheit: nur eigener Code, keine Verbindungen zu fremden Servern, keine Formulare nach außen -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<!-- Nicht in Suchmaschinen aufnehmen -->
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="theme-color" content="#0c0e12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tracker">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="top">
+  <button class="ic" data-act="weekPrev" aria-label="Vorige Woche">‹</button>
+  <button id="weekLabel" data-act="weekToday" aria-label="Zur aktuellen Woche"></button>
+  <button class="ic" data-act="weekNext" aria-label="Nächste Woche">›</button>
+  <span class="grow"></span>
+  <button id="btnCheckin" data-act="openCheckin">Check-in<i class="dot"></i></button>
+  <button class="ic" data-act="openSettings" aria-label="Einstellungen">
+    <svg viewBox="0 0 24 24"><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.5"/><circle cx="9" cy="12" r="2.5"/><circle cx="17" cy="18" r="2.5"/></svg>
+  </button>
+</header>
+
+<main id="main"></main>
+
+<div id="rest" hidden>
+  <div class="rest-fill"></div>
+  <div class="rest-in">
+    <div><small>Pause</small><b id="restTime">0:00</b></div>
+    <span class="grow"></span>
+    <button data-act="restAdd">+30 s</button>
+    <button data-act="restSkip">Fertig</button>
+  </div>
+</div>
+
+<nav id="tabs">
+  <button data-act="tab" data-tab="gym">
+    <svg viewBox="0 0 24 24"><path d="M2.5 9.5v5M5.5 6.5v11M18.5 6.5v11M21.5 9.5v5M5.5 12h13"/></svg>
+    <span>Gym</span>
+  </button>
+  <button data-act="tab" data-tab="runs">
+    <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+    <span>Läufe</span>
+  </button>
+  <button data-act="tab" data-tab="food">
+    <svg viewBox="0 0 24 24"><path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2.2 1.8-3.5 4.4-3.5 8H17"/></svg>
+    <span>Ernährung</span>
+  </button>
+</nav>
+
+<div id="modal" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="toast" hidden></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

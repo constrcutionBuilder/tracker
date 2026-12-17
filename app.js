@@ -1,0 +1,1851 @@
+import { db, STORES } from './db.js';
+import {
+  WD, parseYmd, today, addDays, wdName, mondayOf, weekDays, dm, isoWeek,
+  num, fmt, mmss, esc, uid, clone, pad,
+} from './util.js';
+import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
+import { buildPdf } from './pdf.js';
+
+const APP_VERSION = '1.1';
+const LS_KEY = 'tt-ui';
+const $ = (sel, el = document) => el.querySelector(sel);
+const isTouch = matchMedia('(pointer: coarse)').matches;
+
+// ---------------------------------------------------------------- Zustand
+
+const S = {
+  plan: null,
+  workouts: [],
+  runs: [],
+  days: {},   // Datum -> { date, weight, protein, note, images }
+  weeks: {},  // Montag -> { start, schlaf, stress, beschwerden, termine, sent, sentAt }
+  tab: 'gym',
+  view: 'main', // main | checkin | settings
+  weekStart: mondayOf(today()),
+  selDay: today(),
+  dayStamp: today(), // um einen Datumswechsel zu bemerken, während die App offen ist
+  wo: null,     // geöffnetes Training
+  openEx: 0,
+  entry: {},    // Übungsindex -> { weight, reps, rir } (noch nicht eingetragen)
+  askedFinish: false,
+  rest: null,   // { end, total, done }
+  share: null,  // vorbereitete Bilder für Teilen/PDF
+  lastKey: '',
+};
+
+function saveUi() {
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      tab: S.tab,
+      view: S.view,
+      woId: S.wo && !S.wo._draft ? S.wo.id : null,
+      openEx: S.openEx,
+      rest: S.rest,
+    }));
+  } catch {}
+}
+
+function loadUi() {
+  let u;
+  try { u = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch {}
+  if (!u) return;
+  if (['gym', 'runs', 'food'].includes(u.tab)) S.tab = u.tab;
+  // Ein laufendes Training von heute wird nach einem Neustart der App wieder geöffnet.
+  const wo = u.woId && S.workouts.find((w) => w.id === u.woId);
+  const recent = wo && wo.startTs && Date.now() - wo.startTs < 6 * 3600e3;
+  if (wo && !wo.finished && !isManual(wo) && (wo.date === today() || recent)) {
+    S.wo = wo;
+    S.openEx = Number.isInteger(u.openEx) ? u.openEx : firstOpenEx(wo);
+    S.askedFinish = allDone(wo);
+    if (u.rest && u.rest.end > Date.now() - 10 * 60000) S.rest = u.rest;
+  }
+}
+
+// ---------------------------------------------------------------- Daten-Helfer
+
+const inWeek = (date, ws) => date >= ws && date <= addDays(ws, 6);
+const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.startTs || 0) - (b.startTs || 0));
+const weekWorkouts = (ws) => S.workouts.filter((w) => inWeek(w.date, ws)).sort(byDate);
+const weekRuns = (ws) => S.runs.filter((r) => inWeek(r.date, ws)).sort(byDate);
+const setsOf = (wo, i) => wo.sets.filter((s) => s.ex === i);
+const exName = (wo, i) => (wo.swaps && wo.swaps[i]) || wo.unit.uebungen[i].name;
+const plannedTotal = (wo) => wo.unit.uebungen.reduce((a, e) => a + e.saetze, 0);
+const allDone = (wo) => wo.unit.uebungen.every((e, i) => setsOf(wo, i).length >= e.saetze);
+const firstOpenEx = (wo) => {
+  const i = wo.unit.uebungen.findIndex((e, k) => setsOf(wo, k).length < e.saetze);
+  return i < 0 ? 0 : i;
+};
+
+// Nachtrag = Training, das für einen anderen Tag eingetragen wird: ohne Uhr und Pausen-Countdown.
+// Ältere Einträge ohne das Feld gelten als Nachtrag, wenn sie nie eine laufende Uhr hatten und nicht von heute sind.
+const isManual = (wo) => wo.manual ?? (!wo.startTs && wo.date !== today());
+
+const timerText = (wo) => {
+  if (wo.finished) return wo.durationSec != null ? mmss(wo.durationSec) : '–';
+  return isManual(wo) ? '–' : mmss(durationSec(wo));
+};
+
+function durationSec(wo) {
+  if (wo.finished) return wo.durationSec ?? 0;
+  if (wo.startTs) return (Date.now() - wo.startTs) / 1000;
+  return 0;
+}
+
+async function saveWorkout(wo) {
+  if (wo._draft) { delete wo._draft; S.workouts.push(wo); }
+  await db.put('workouts', wo);
+}
+
+// Letztes Training (vor diesem), in dem die Übung vorkam
+function lastTime(name, wo) {
+  let best = null;
+  for (const w of S.workouts) {
+    if (w.id === wo.id || w.date > wo.date) continue;
+    const sets = w.sets.filter((s) => s.name === name);
+    if (!sets.length) continue;
+    if (!best || byDate(best.w, w) < 0) best = { w, sets };
+  }
+  return best;
+}
+
+const range = (ex) => (ex.wdhMin === ex.wdhMax ? `${ex.wdhMin}` : `${ex.wdhMin}–${ex.wdhMax}`);
+const specText = (ex) =>
+  `${ex.saetze} × ${range(ex)}${ex.proSeite ? ' je Seite' : ''}${ex.rir ? `, RIR ${ex.rir}` : ''}, ${mmss(ex.pauseSek)} Pause`;
+const rirLabel = (v) => (v >= 4 ? '4+' : String(v));
+
+function fmtW(weight, ex, long) {
+  if (weight == null) return 'Körpergewicht';
+  if (ex && ex.koerpergewicht) return `${weight > 0 ? '+' : ''}${fmt(weight)} kg`;
+  return `${fmt(weight)} kg${long && ex && ex.kurzhantel ? '/Hand' : ''}`;
+}
+
+// "20 kg × 10, 9, 8" – bei wechselndem Gewicht mit " / " getrennt
+function fmtSets(sets, ex, long) {
+  const groups = [];
+  for (const s of sets) {
+    const g = groups[groups.length - 1];
+    if (g && g.w === s.weight) g.reps.push(s.reps);
+    else groups.push({ w: s.weight, reps: [s.reps] });
+  }
+  return groups.map((g) => `${fmtW(g.w, ex, long)} × ${g.reps.join(', ')}`).join(' / ');
+}
+
+function fmtRir(sets) {
+  const r = sets.map((s) => s.rir).filter((v) => v != null);
+  if (!r.length) return '';
+  if (r.length === sets.length && r.every((v) => v === r[0])) return ` (RIR ${rirLabel(r[0])})`;
+  return ` (RIR ${sets.map((s) => (s.rir == null ? '–' : rirLabel(s.rir))).join(', ')})`;
+}
+
+const dayRec = (date) => S.days[date] || (S.days[date] = { date, weight: null, protein: null, note: '', images: [] });
+async function saveDay(date) {
+  const r = S.days[date];
+  if (!r) return;
+  const empty = r.weight == null && !r.protein && !r.note && !r.images.length;
+  if (empty) { delete S.days[date]; await db.del('days', date); } else await db.put('days', r);
+}
+
+const weekRec = (ws) =>
+  S.weeks[ws] || (S.weeks[ws] = { start: ws, schlaf: '', stress: null, beschwerden: '', termine: '', sent: false, sentAt: null });
+
+function weekAvg(ws) {
+  const vals = weekDays(ws).map((d) => S.days[d]?.weight).filter((v) => v != null);
+  return vals.length ? { avg: vals.reduce((a, b) => a + b, 0) / vals.length, n: vals.length } : null;
+}
+
+// Pflicht-Einheiten erledigt + Lauf am Sonntag
+function weekStatus(ws) {
+  const wos = weekWorkouts(ws);
+  const items = S.plan.einheiten.filter((u) => u.pflicht).map((u) => {
+    const w = wos.find((x) => x.unitId === u.id && x.finished);
+    return { label: u.name + (w ? ` (${wdName(w.date)})` : ''), ok: !!w };
+  });
+  const sun = addDays(ws, 6);
+  items.push({ label: 'Lauf am Sonntag', ok: S.runs.some((r) => r.date === sun) });
+  return { items, complete: items.every((i) => i.ok) };
+}
+
+// Alle Bilder der Woche, nach Tagen sortiert (pro Tag erst Lauf, dann Ernährung)
+function weekImages(ws) {
+  const out = [];
+  for (const d of weekDays(ws)) {
+    const r = S.runs.filter((x) => x.date === d).flatMap((x) => x.images);
+    r.forEach((im, k) => out.push({ id: im.id, date: d, kind: 'Lauf', idx: k + 1, n: r.length }));
+    const f = S.days[d]?.images || [];
+    f.forEach((im, k) => out.push({ id: im.id, date: d, kind: 'Ernährung', idx: k + 1, n: f.length }));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Check-in-Text
+
+function gymLine(w) {
+  const dur = w.finished ? (w.durationSec != null ? `${Math.round(w.durationSec / 60)} min` : 'Dauer –') : 'nicht beendet';
+  const parts = [];
+  w.unit.uebungen.forEach((ex, i) => {
+    const sets = setsOf(w, i);
+    for (const nm of [...new Set(sets.map((s) => s.name))]) {
+      const ss = sets.filter((s) => s.name === nm);
+      const swapped = nm !== ex.name;
+      const ex2 = swapped ? { ...ex, kurzhantel: /\bKH\b|Kurzhantel/i.test(nm) } : ex;
+      parts.push(`${nm}${swapped ? ` (statt ${ex.name})` : ''} ${fmtSets(ss, ex2, true)}${fmtRir(ss)}`);
+    }
+  });
+  return `- ${w.unit.name} (${wdName(w.date)}, ${dur}): ${parts.join(' | ') || 'keine Sätze'}`;
+}
+
+function buildCheckinText(ws) {
+  const days = weekDays(ws);
+  const W = weekRec(ws);
+  const L = [];
+  L.push(`Check-in KW ${isoWeek(ws)} (${dm(days[0])}–${dm(days[6])})`);
+
+  const avg = weekAvg(ws);
+  L.push(
+    'Gewicht (morgens): ' +
+      days.map((d, i) => `${WD[i]} ${S.days[d]?.weight != null ? fmt(S.days[d].weight, 1) : '–'}`).join(' | ') +
+      ` | Ø ${avg ? fmt(avg.avg, 1) : '–'}`,
+  );
+  L.push('Protein-Ziel: ' + days.map((d, i) => `${WD[i]} ${S.days[d]?.protein || '–'}`).join(' | '));
+
+  const notes = days.filter((d) => S.days[d]?.note).map((d) => `${wdName(d)}: ${S.days[d].note}`);
+  L.push(`Ernährung Notizen: ${notes.join('; ') || '–'}`);
+
+  const runs = weekRuns(ws);
+  L.push(
+    'Läufe: ' +
+      (runs
+        .map((r) => {
+          const k = r.images.length;
+          const shots = k ? `${k} Screenshot${k === 1 ? '' : 's'} angehängt` : 'keine Screenshots';
+          return `${wdName(r.date)} ${dm(r.date)} – Gefühl ${r.feel ? `${r.feel}/10` : '–'} – ${r.note || 'keine Notiz'} (${shots})`;
+        })
+        .join(' | ') || 'keine'),
+  );
+
+  L.push('Gym:');
+  const wos = weekWorkouts(ws).filter((w) => w.sets.length);
+  if (wos.length) wos.forEach((w) => L.push(gymLine(w)));
+  else L.push('- keine Einheit eingetragen');
+
+  L.push(`Schlaf Ø: ${W.schlaf || '__'} h | Stress (1–10): ${W.stress ?? '__'} | Beschwerden: ${W.beschwerden || '__'}`);
+  L.push(`Nächste Woche: Termine/Besonderheiten: ${W.termine || '__'}`);
+
+  const groups = [];
+  for (const im of weekImages(ws)) if (im.idx === 1) groups.push(`${wdName(im.date)} ${dm(im.date)} – ${im.kind} (${im.n})`);
+  L.push(`Angehängte Bilder: ${groups.join(', ') || 'keine'}`);
+  return L.join('\n');
+}
+
+// ---------------------------------------------------------------- Bilder
+
+const loadImg = (url) =>
+  new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('Bild nicht lesbar'));
+    im.src = url;
+  });
+const canvasBlob = (c, type, q) => new Promise((res) => c.toBlob(res, type, q));
+
+function drawScaled(img, maxEdge) {
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const k = Math.min(1, maxEdge / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k));
+  c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+// Speichert ein Bild als JPEG in voller Auflösung (lange Kante max. 3000 px) plus kleines Vorschaubild.
+async function storeImage(file) {
+  const id = uid();
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(url);
+    const full = drawScaled(img, 3000);
+    const blob = await canvasBlob(full, 'image/jpeg', 0.92);
+    const thumb = drawScaled(img, 240).toDataURL('image/jpeg', 0.7);
+    await db.put('images', { id, type: 'image/jpeg', w: full.width, h: full.height, buf: await blob.arrayBuffer() });
+    return { id, thumb };
+  } catch {
+    // Format, das der Browser nicht anzeigen kann: unverändert speichern
+    await db.put('images', { id, type: file.type || 'application/octet-stream', w: 0, h: 0, buf: await file.arrayBuffer() });
+    return { id, thumb: '' };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function storeImages(fileList) {
+  const out = [];
+  for (const f of Array.from(fileList)) out.push(await storeImage(f));
+  return out;
+}
+
+const THUMB_RE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+const thumbHtml = (im) =>
+  THUMB_RE.test(im.thumb || '') ? `<img src="${im.thumb}" alt="">` : '<span class="nothumb">Bild</span>';
+
+async function viewImage(id, onDelete) {
+  const rec = await db.get('images', id);
+  if (!rec) return toast('Bild nicht gefunden');
+  const url = URL.createObjectURL(new Blob([rec.buf], { type: rec.type }));
+  const v = document.createElement('div');
+  v.id = 'viewer';
+  v.innerHTML = `<div class="viewer-scroll"><img src="${url}" alt=""></div>
+    <div class="viewer-bar">${onDelete ? '<button class="btn danger" data-v="del">Löschen</button>' : ''}<button class="btn" data-v="close">Schließen</button></div>`;
+  v.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-v]');
+    if (b && b.dataset.v === 'del') {
+      if (!arm(b)) return;
+      await onDelete();
+    } else if (!b && e.target.tagName === 'IMG') return;
+    URL.revokeObjectURL(url);
+    v.remove();
+  });
+  document.body.appendChild(v);
+}
+
+// ---------------------------------------------------------------- Sheet, Toast, Bestätigen
+
+let sheetCtx = null;
+
+function openSheet(ctx) {
+  sheetCtx = ctx;
+  $('#sheet').innerHTML = ctx.html();
+  $('#sheet').scrollTop = 0;
+  $('#modal').hidden = false;
+  document.body.classList.add('modal-open');
+}
+
+function redrawSheet() {
+  if (!sheetCtx) return;
+  const el = $('#sheet');
+  const y = el.scrollTop;
+  el.innerHTML = sheetCtx.html();
+  el.scrollTop = y;
+}
+
+function closeSheet(result) {
+  const c = sheetCtx;
+  sheetCtx = null;
+  $('#modal').hidden = true;
+  $('#sheet').innerHTML = '';
+  document.body.classList.remove('modal-open');
+  if (c && c.onClose) c.onClose(result);
+}
+
+function ask({ title, text = '', ok = 'OK', cancel = 'Abbrechen', danger = false }) {
+  return new Promise((resolve) =>
+    openSheet({
+      html: () => `<h3>${esc(title)}</h3>${text ? `<p class="mut">${esc(text)}</p>` : ''}
+        <div class="sheet-btns">
+          <button class="btn big ${danger ? 'danger' : 'primary'}" data-act="ok">${esc(ok)}</button>
+          <button class="btn big" data-act="cancel">${esc(cancel)}</button>
+        </div>`,
+      acts: { ok: () => closeSheet(true), cancel: () => closeSheet(false) },
+      onClose: (r) => resolve(!!r),
+    }),
+  );
+}
+
+// Zwei-Tipp-Bestätigung für Löschen-Buttons
+function arm(el, label = 'Wirklich löschen?') {
+  if (el.dataset.armed) return true;
+  el.dataset.armed = '1';
+  const orig = el.textContent;
+  el.textContent = label;
+  setTimeout(() => {
+    if (el.isConnected) { delete el.dataset.armed; el.textContent = orig; }
+  }, 3500);
+  return false;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+    return ok;
+  }
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// Datei übergeben: auf dem iPhone über das Teilen-Menü, sonst als Download.
+// Muss direkt aus einem Tipp heraus aufgerufen werden.
+function saveFile(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (isTouch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') download(blob, name); });
+  } else download(blob, name);
+}
+
+// ---------------------------------------------------------------- Pausen-Countdown
+
+let actx = null;
+function unlockAudio() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+  } catch {}
+}
+
+function beep() {
+  try {
+    if (actx) {
+      const t0 = actx.currentTime;
+      [0, 0.28, 0.56].forEach((dt) => {
+        const o = actx.createOscillator();
+        const g = actx.createGain();
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0.0001, t0 + dt);
+        g.gain.exponentialRampToValueAtTime(0.4, t0 + dt + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.2);
+        o.connect(g).connect(actx.destination);
+        o.start(t0 + dt);
+        o.stop(t0 + dt + 0.22);
+      });
+    }
+  } catch {}
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch {}
+}
+
+function startRest(sec) {
+  if (!sec) return;
+  S.rest = { end: Date.now() + sec * 1000, total: sec, done: false };
+  saveUi();
+  tick();
+}
+
+function stopRest() {
+  S.rest = null;
+  saveUi();
+  tick();
+}
+
+// Bleibt die App über Nacht offen, springt die Auswahl auf den neuen Tag.
+function rollDay() {
+  const t = today();
+  if (t === S.dayStamp) return;
+  if (S.weekStart === mondayOf(S.dayStamp)) S.weekStart = mondayOf(t);
+  S.dayStamp = t;
+  S.selDay = inWeek(t, S.weekStart) ? t : S.weekStart;
+  if (!sheetCtx && !S.wo) render();
+}
+
+function tick() {
+  rollDay();
+  const t = $('#woTimer');
+  if (t && S.wo) t.textContent = timerText(S.wo);
+
+  const bar = $('#rest');
+  if (!S.rest) {
+    bar.hidden = true;
+    document.body.classList.remove('has-rest');
+    return;
+  }
+  const left = (S.rest.end - Date.now()) / 1000;
+  bar.hidden = false;
+  document.body.classList.add('has-rest');
+  if (left <= 0) {
+    if (!S.rest.done) {
+      S.rest.done = true;
+      if (left > -3) beep();
+      saveUi();
+    }
+    if (left < -600) return stopRest();
+    bar.classList.add('over');
+    $('#restTime').textContent = `vorbei · +${mmss(-left)}`;
+    $('.rest-fill', bar).style.width = '100%';
+  } else {
+    bar.classList.remove('over');
+    $('#restTime').textContent = mmss(Math.ceil(left));
+    $('.rest-fill', bar).style.width = `${Math.max(0, Math.min(100, (left / S.rest.total) * 100))}%`;
+  }
+}
+
+// ---------------------------------------------------------------- Ansichten
+
+function readyBanner() {
+  const st = weekStatus(S.weekStart);
+  if (!st.complete || S.weeks[S.weekStart]?.sent) return '';
+  return `<button class="banner" data-act="openCheckin"><b>Woche komplett – Check-in bereit</b><span>Erstellen ›</span></button>`;
+}
+
+function dayStrip(info, selectable) {
+  const t = today();
+  return `<div class="strip">${weekDays(S.weekStart)
+    .map((d, i) => {
+      const m = info(d, i);
+      const cls = ['day', d === t ? 'today' : '', selectable && d === S.selDay ? 'sel' : '', m.done ? 'done' : '', m.busy ? 'busy' : '']
+        .filter(Boolean)
+        .join(' ');
+      return `<button class="${cls}" data-act="${m.act || 'selDay'}" data-date="${d}">
+        <span class="wd">${WD[i]}</span><span class="dn">${parseYmd(d).getDate()}</span>
+        <span class="tg">${m.done ? '✓' : esc(m.tag || '')}</span></button>`;
+    })
+    .join('')}</div>`;
+}
+
+// ----- Gym: Startseite
+
+function viewGym() {
+  const t = today();
+  const wos = weekWorkouts(S.weekStart);
+  const strip = dayStrip((d, i) => {
+    const unit = S.plan.einheiten.find((u) => u.tag === WD[i]);
+    const dayWos = wos.filter((w) => w.date === d);
+    return {
+      tag: unit ? unit.kurz : '',
+      done: dayWos.some((w) => w.finished),
+      busy: dayWos.some((w) => !w.finished),
+    };
+  }, true);
+
+  const planned = S.plan.einheiten.find((u) => u.tag === wdName(S.selDay));
+  const cards = S.plan.einheiten
+    .map((u) => {
+      const w = pickWorkout(u.id);
+      let status, cls = '';
+      if (w && w.finished) {
+        status = `✓ Erledigt · ${wdName(w.date)} ${dm(w.date)}${w.durationSec != null ? ` · ${Math.round(w.durationSec / 60)} min` : ''}`;
+        cls = 'done';
+      } else if (w) {
+        status = `Läuft · ${w.sets.length}/${plannedTotal(w)} Sätze · ${wdName(w.date)} ${dm(w.date)}`;
+        cls = 'busy';
+      } else {
+        status = `${u.uebungen.length} ${u.uebungen.length === 1 ? 'Übung' : 'Übungen'} · ${u.uebungen.reduce((a, e) => a + e.saetze, 0)} Sätze`;
+      }
+      const isPlanned = planned && planned.id === u.id && !w;
+      const meta = [u.tag, u.untertitel, !u.pflicht && !/optional/i.test(u.untertitel) ? 'optional' : ''].filter(Boolean).join(' · ');
+      return `<button class="unit ${cls} ${isPlanned ? 'planned' : ''}" data-act="openUnit" data-id="${esc(u.id)}">
+        <span class="unit-main"><b>${esc(u.name)}</b><small>${esc(meta)}</small><em>${esc(status)}</em></span>
+        <span class="unit-go">${w ? 'Öffnen' : 'Start'}</span></button>`;
+    })
+    .join('');
+
+  // Einheiten dieser Woche, die es im aktuellen Plan nicht mehr gibt
+  const orphans = wos
+    .filter((w) => !S.plan.einheiten.some((u) => u.id === w.unitId))
+    .map(
+      (w) => `<button class="unit ${w.finished ? 'done' : 'busy'}" data-act="openWorkout" data-id="${w.id}">
+        <span class="unit-main"><b>${esc(w.unit.name)}</b><small>früherer Plan</small><em>${wdName(w.date)} ${dm(w.date)} · ${w.sets.length} ${w.sets.length === 1 ? 'Satz' : 'Sätze'}</em></span>
+        <span class="unit-go">Öffnen</span></button>`,
+    )
+    .join('');
+
+  const title = `${wdName(S.selDay)}, ${dm(S.selDay)}${S.selDay === t ? ' · Heute' : ''}`;
+  const hint = planned ? `Geplant: ${planned.name}` : 'Kein Gym geplant';
+  return `${readyBanner()}${strip}
+    <div class="sec-head"><h2>${title}</h2><span>${esc(hint)}</span></div>
+    <div class="units">${cards}${orphans}</div>`;
+}
+
+// Vorhandenes Training einer Einheit in der angezeigten Woche
+function pickWorkout(unitId) {
+  const list = weekWorkouts(S.weekStart).filter((w) => w.unitId === unitId);
+  return list.find((w) => w.date === S.selDay) || list.find((w) => !w.finished) || list[list.length - 1] || null;
+}
+
+function openWorkout(wo) {
+  S.wo = wo;
+  S.entry = {};
+  S.askedFinish = allDone(wo);
+  S.openEx = firstOpenEx(wo);
+  S.tab = 'gym';
+  S.view = 'main';
+  S.lastKey = '';
+  render();
+}
+
+// ----- Gym: Trainingsansicht
+
+function viewWorkout() {
+  const wo = S.wo;
+  const U = wo.unit.uebungen;
+  const running = wo.startTs && !wo.finished;
+  let html = `<div class="wo-head">
+    <button class="ic" data-act="woBack" aria-label="Zurück">‹</button>
+    <div class="wo-title"><b>${esc(wo.unit.name)}</b><small>${wdName(wo.date)} ${dm(wo.date)}${wo.finished ? ' · beendet' : isManual(wo) ? ' · Nachtrag ohne Uhr' : ''}</small></div>
+    <div class="wo-timer ${running ? 'ticking' : ''}" id="woTimer">${timerText(wo)}</div>
+  </div>`;
+  if (wo.unit.hinweis) html += `<p class="note">${esc(wo.unit.hinweis)}</p>`;
+
+  let i = 0;
+  while (i < U.length) {
+    const g = U[i].supersatz;
+    if (g) {
+      const idx = [];
+      let j = i;
+      while (j < U.length && U[j].supersatz === g) idx.push(j++);
+      if (idx.length > 1) {
+        html += `<div class="ss"><div class="ss-label">Supersatz · ${mmss(U[idx[idx.length - 1]].pauseSek)} Pause nach jedem Paar</div>${idx.map(exCard).join('')}</div>`;
+        i = j;
+        continue;
+      }
+    }
+    html += exCard(i);
+    i++;
+  }
+
+  if (!wo.finished) {
+    html += `<button class="btn primary big" data-act="finish" ${wo.sets.length ? '' : 'disabled'}>Training beenden</button>`;
+  } else {
+    html += `<div class="card fin"><b>Training beendet</b>
+      <span>Dauer: ${wo.durationSec != null ? `${Math.round(wo.durationSec / 60)} min` : '–'} · ${wo.sets.length} ${wo.sets.length === 1 ? 'Satz' : 'Sätze'}</span>
+      <div class="row"><button class="btn" data-act="editDuration">Dauer ändern</button><button class="btn" data-act="reopen">Fortsetzen</button></div></div>`;
+  }
+  html += `<div class="wo-more">
+    <label>Datum <input type="date" value="${wo.date}" data-in="woDate"></label>
+    ${wo._draft ? '' : '<button class="link danger" data-act="deleteWorkout">Training löschen</button>'}
+  </div>`;
+  return html;
+}
+
+function entryFor(i) {
+  if (!S.entry[i]) {
+    const wo = S.wo;
+    const name = exName(wo, i);
+    const mine = setsOf(wo, i).filter((s) => s.name === name);
+    const last = lastTime(name, wo);
+    let weight = null;
+    if (mine.length) weight = mine[mine.length - 1].weight;
+    else if (last) weight = (last.sets[0] || {}).weight ?? null;
+    S.entry[i] = { weight: weight == null ? '' : fmt(weight), reps: '', rir: null };
+  }
+  return S.entry[i];
+}
+
+// Vorschlag für die Wiederholungen: Wert vom letzten Mal im selben Satz, sonst unteres Ende des Bereichs
+function repsDefault(i) {
+  const wo = S.wo;
+  const ex = wo.unit.uebungen[i];
+  const last = lastTime(exName(wo, i), wo);
+  const k = setsOf(wo, i).length;
+  return last && last.sets[k] ? last.sets[k].reps : ex.wdhMin;
+}
+
+const rirButtons = (cur, act, i) =>
+  [0, 1, 2, 3, 4]
+    .map((v) => `<button class="${cur === v ? 'on' : ''}" data-act="${act}" data-v="${v}"${i != null ? ` data-i="${i}"` : ''}>${rirLabel(v)}</button>`)
+    .join('');
+
+function exCard(i) {
+  const wo = S.wo;
+  const ex = wo.unit.uebungen[i];
+  const name = exName(wo, i);
+  const sets = setsOf(wo, i);
+  const k = sets.length;
+  const open = S.openEx === i;
+  const complete = k >= ex.saetze;
+  const head = `<button class="ex-head" data-act="toggleEx" data-i="${i}">
+    <span class="ex-n">${complete ? '✓' : i + 1}</span>
+    <span class="ex-name"><b>${esc(name)}</b>${open ? '' : `<small>${esc(k ? fmtSets(sets, ex) : specText(ex))}</small>`}</span>
+    <span class="ex-cnt">${k}/${ex.saetze}</span></button>`;
+  if (!open) return `<section class="ex ${complete ? 'complete' : ''}" id="ex${i}">${head}</section>`;
+
+  const e = entryFor(i);
+  const last = lastTime(name, wo);
+  const up = last && last.sets.length >= ex.saetze && last.sets.every((s) => s.reps >= ex.wdhMax);
+  const swapped = name !== ex.name;
+  const setRows = sets
+    .map(
+      (s, n) => `<button class="set" data-act="editSet" data-id="${s.id}">
+        <span class="set-n">${n + 1}</span>
+        <span class="set-v">${esc(s.name !== name ? `${s.name}: ` : '')}${esc(fmtW(s.weight, ex))} × ${s.reps}</span>
+        <span class="set-r">${s.rir != null ? `RIR ${rirLabel(s.rir)}` : ''}</span><span class="set-e">Ändern</span></button>`,
+    )
+    .join('');
+  const wLabel = ex.koerpergewicht ? 'Zusatzgewicht (kg, optional)' : `Gewicht (kg${ex.kurzhantel ? ' pro Hand' : ''})`;
+
+  return `<section class="ex open ${complete ? 'complete' : ''}" id="ex${i}">${head}
+    <div class="ex-body">
+      <div class="ex-spec"><span>Vorgabe</span>${esc(specText(ex))}</div>
+      ${swapped ? `<div class="ex-swapnote">Heute statt: ${esc(ex.name)}</div>` : ''}
+      <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
+      ${up ? '<div class="ex-up">↑ Gewicht erhöhen – letztes Mal in allen Sätzen das obere Ende geschafft</div>' : ''}
+      ${ex.hinweis ? `<p class="note">${esc(ex.hinweis)}</p>` : ''}
+      ${setRows ? `<div class="sets">${setRows}</div>` : ''}
+      <div class="entry">
+        <div class="fld"><label for="w${i}">${wLabel}</label>
+          <div class="stp"><button data-act="step" data-f="weight" data-d="-1" data-i="${i}" aria-label="Weniger Gewicht">−</button>
+          <input id="w${i}" inputmode="decimal" autocomplete="off" value="${esc(e.weight)}" placeholder="${ex.koerpergewicht ? '0' : 'kg'}" data-in="entry" data-f="weight" data-i="${i}">
+          <button data-act="step" data-f="weight" data-d="1" data-i="${i}" aria-label="Mehr Gewicht">+</button></div></div>
+        <div class="fld"><label for="r${i}">Wiederholungen${ex.proSeite ? ' je Seite' : ''}</label>
+          <div class="stp"><button data-act="step" data-f="reps" data-d="-1" data-i="${i}" aria-label="Weniger Wiederholungen">−</button>
+          <input id="r${i}" inputmode="numeric" autocomplete="off" value="${esc(e.reps)}" placeholder="${repsDefault(i)}" data-in="entry" data-f="reps" data-i="${i}">
+          <button data-act="step" data-f="reps" data-d="1" data-i="${i}" aria-label="Mehr Wiederholungen">+</button></div></div>
+        <div class="rir"><span>RIR<small>optional</small></span>${rirButtons(e.rir, 'rir', i)}</div>
+        <button class="btn primary big" data-act="logSet" data-i="${i}">${k < ex.saetze ? `Satz ${k + 1} eintragen` : 'Zusatzsatz eintragen'}</button>
+      </div>
+      <button class="link" data-act="swap" data-i="${i}">⇄ Übung tauschen (nur heute)</button>
+    </div></section>`;
+}
+
+// Welche Übung ist nach einem Satz dran, und beginnt jetzt eine Pause?
+function nextAfter(wo, i) {
+  const U = wo.unit.uebungen;
+  const cnt = (j) => setsOf(wo, j).length;
+  const g = U[i].supersatz;
+  if (g) {
+    const members = U.map((_, j) => j).filter((j) => U[j].supersatz === g);
+    // Partner im Supersatz ist noch nicht so weit -> direkt weiter, ohne Pause
+    const later = members.find((j) => j > i && cnt(j) < cnt(i) && cnt(j) < U[j].saetze);
+    if (later != null) return { next: later, rest: false };
+    const open = members.find((j) => cnt(j) < U[j].saetze);
+    if (open != null) return { next: open, rest: true };
+  } else if (cnt(i) < U[i].saetze) {
+    return { next: i, rest: true };
+  }
+  const order = U.map((_, j) => j);
+  const nx = order.slice(i + 1).concat(order.slice(0, i + 1)).find((j) => cnt(j) < U[j].saetze);
+  return { next: nx ?? i, rest: true };
+}
+
+async function logSet(i) {
+  const wo = S.wo;
+  const ex = wo.unit.uebungen[i];
+  const e = entryFor(i);
+  const reps = num(e.reps);
+  const weight = num(e.weight);
+  if (reps == null || reps < 0 || !Number.isInteger(reps)) {
+    toast('Bitte Wiederholungen eintragen');
+    $(`#r${i}`)?.focus();
+    return;
+  }
+  if (e.weight.trim() !== '' && weight == null) return toast('Gewicht ist keine Zahl');
+  if (weight == null && !ex.koerpergewicht) {
+    toast('Bitte Gewicht eintragen');
+    $(`#w${i}`)?.focus();
+    return;
+  }
+  unlockAudio();
+  const live = !wo.finished && !isManual(wo);
+  if (live && !wo.startTs) wo.startTs = Date.now(); // Trainingsuhr startet mit dem ersten Satz
+  wo.sets.push({ id: uid(), ex: i, name: exName(wo, i), weight, reps, rir: e.rir, ts: Date.now() });
+  await saveWorkout(wo);
+  delete S.entry[i];
+
+  const done = allDone(wo);
+  const { next, rest } = nextAfter(wo, i);
+  S.openEx = next;
+  // Ein neuer Satz beendet die laufende Pause; danach startet ggf. die nächste
+  S.rest = null;
+  if (live && rest && !done) startRest(ex.pauseSek);
+  render();
+  if (done && !wo.finished && !S.askedFinish) {
+    S.askedFinish = true;
+    finishFlow(true);
+  } else if (next !== i) {
+    $(`#ex${next}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function finishFlow(auto) {
+  const wo = S.wo;
+  if (!wo || wo.finished) return;
+  if (!wo.sets.length) return toast('Noch kein Satz eingetragen');
+  const live = !!wo.startTs;
+  const mins = live ? Math.max(1, Math.round((Date.now() - wo.startTs) / 60000)) : null;
+  const open = plannedTotal(wo) - wo.unit.uebungen.reduce((a, ex, i) => a + Math.min(ex.saetze, setsOf(wo, i).length), 0);
+  openSheet({
+    html: () => `<h3>${auto ? 'Alle Sätze eingetragen' : 'Training beenden?'}</h3>
+      <p class="mut">${auto ? 'Willst du das Training jetzt beenden?' : open ? `Noch offen: ${open} von ${plannedTotal(wo)} geplanten Sätzen.` : 'Alle geplanten Sätze sind eingetragen.'}</p>
+      ${live
+        ? `<p>Dauer: <b>${mins} min</b></p>`
+        : `<label class="fl">Dauer in Minuten (optional)<input id="finMin" inputmode="numeric" value="${wo.durationSec != null ? Math.round(wo.durationSec / 60) : ''}"></label>`}
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="ok">Training beenden</button>
+        <button class="btn big" data-act="cancel">Noch nicht</button>
+      </div>`,
+    acts: {
+      ok: async () => {
+        wo.finished = true;
+        wo.endTs = Date.now();
+        if (live) wo.durationSec = Math.round((wo.endTs - wo.startTs) / 1000);
+        else {
+          const m = num($('#finMin').value);
+          wo.durationSec = m != null && m > 0 ? Math.round(m * 60) : null;
+        }
+        S.rest = null;
+        await saveWorkout(wo);
+        closeSheet();
+        render();
+        toast('Training gespeichert');
+      },
+      cancel: () => closeSheet(),
+    },
+  });
+}
+
+function openEditSet(id) {
+  const wo = S.wo;
+  const s = wo.sets.find((x) => x.id === id);
+  if (!s) return;
+  const k = setsOf(wo, s.ex).indexOf(s) + 1;
+  let rir = s.rir;
+  openSheet({
+    html: () => `<h3>Satz ${k} bearbeiten</h3><p class="mut">${esc(s.name)}</p>
+      <div class="grid2">
+        <label class="fl">Gewicht (kg)<input id="esW" inputmode="decimal" value="${s.weight == null ? '' : fmt(s.weight)}"></label>
+        <label class="fl">Wiederholungen<input id="esR" inputmode="numeric" value="${s.reps}"></label>
+      </div>
+      <div class="rir"><span>RIR<small>optional</small></span>${rirButtons(rir, 'esRir')}</div>
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="save">Speichern</button>
+        <button class="btn big danger" data-act="del">Satz löschen</button>
+        <button class="btn big" data-act="cancel">Abbrechen</button>
+      </div>`,
+    acts: {
+      esRir: (el) => {
+        const v = Number(el.dataset.v);
+        rir = rir === v ? null : v;
+        el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === rir));
+      },
+      save: async () => {
+        const reps = num($('#esR').value);
+        const wRaw = $('#esW').value.trim();
+        const weight = num(wRaw);
+        if (reps == null || reps < 0 || !Number.isInteger(reps)) return toast('Bitte Wiederholungen eintragen');
+        if (wRaw !== '' && weight == null) return toast('Gewicht ist keine Zahl');
+        if (weight == null && !wo.unit.uebungen[s.ex].koerpergewicht) return toast('Bitte Gewicht eintragen');
+        s.weight = weight;
+        s.reps = reps;
+        s.rir = rir;
+        await saveWorkout(wo);
+        closeSheet();
+        render();
+      },
+      del: async (el) => {
+        if (!arm(el)) return;
+        wo.sets = wo.sets.filter((x) => x.id !== id);
+        delete S.entry[s.ex];
+        S.askedFinish = allDone(wo);
+        await saveWorkout(wo);
+        closeSheet();
+        render();
+      },
+      cancel: () => closeSheet(),
+    },
+  });
+}
+
+function openSwap(i) {
+  const wo = S.wo;
+  const ex = wo.unit.uebungen[i];
+  const cur = exName(wo, i);
+  const opts = [...new Set([ex.name, ...(ex.alternativen || [])])].filter((x) => x !== cur);
+  const known = [
+    ...new Set(
+      S.workouts
+        .flatMap((w) => w.sets.map((s) => s.name))
+        .concat(S.plan.einheiten.flatMap((u) => u.uebungen.flatMap((x) => [x.name, ...(x.alternativen || [])]))),
+    ),
+  ].sort((a, b) => a.localeCompare(b, 'de'));
+  const apply = async (name) => {
+    wo.swaps = wo.swaps || {};
+    if (name === ex.name) delete wo.swaps[i];
+    else wo.swaps[i] = name;
+    delete S.entry[i];
+    if (!wo._draft) await saveWorkout(wo);
+    closeSheet();
+    render();
+  };
+  openSheet({
+    html: () => `<h3>Übung tauschen</h3>
+      <p class="mut">Gilt nur für dieses Training. Sätze, Wiederholungen und Pause bleiben wie geplant.<br>Aktuell: <b>${esc(cur)}</b></p>
+      ${opts.map((x) => `<button class="btn big" data-act="pick" data-n="${esc(x)}">${esc(x)}${x === ex.name ? ' (laut Plan)' : ''}</button>`).join('')}
+      <label class="fl">Andere Übung<input id="swIn" list="swList" placeholder="Name der Übung" autocomplete="off"></label>
+      <datalist id="swList">${known.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="use">Übernehmen</button>
+        <button class="btn big" data-act="cancel">Abbrechen</button>
+      </div>`,
+    acts: {
+      pick: (el) => apply(el.dataset.n),
+      use: () => {
+        const v = $('#swIn').value.trim();
+        if (!v) return toast('Bitte einen Namen eingeben');
+        apply(v);
+      },
+      cancel: () => closeSheet(),
+    },
+  });
+}
+
+function openEditDuration() {
+  const wo = S.wo;
+  openSheet({
+    html: () => `<h3>Dauer ändern</h3>
+      <label class="fl">Dauer in Minuten<input id="durMin" inputmode="numeric" value="${wo.durationSec != null ? Math.round(wo.durationSec / 60) : ''}"></label>
+      <div class="sheet-btns"><button class="btn primary big" data-act="save">Speichern</button><button class="btn big" data-act="cancel">Abbrechen</button></div>`,
+    acts: {
+      save: async () => {
+        const m = num($('#durMin').value);
+        wo.durationSec = m != null && m > 0 ? Math.round(m * 60) : null;
+        await saveWorkout(wo);
+        closeSheet();
+        render();
+      },
+      cancel: () => closeSheet(),
+    },
+  });
+}
+
+// ----- Läufe
+
+function viewRuns() {
+  const t = today();
+  const runs = weekRuns(S.weekStart);
+  const isRunDay = (i) => S.plan.lauftage.includes(WD[i]);
+  const strip = dayStrip((d, i) => ({ tag: isRunDay(i) ? 'Lauf' : '', done: runs.some((r) => r.date === d), act: 'runDay' }), false);
+  const rows = weekDays(S.weekStart)
+    .map((d, i) => {
+      const list = runs.filter((r) => r.date === d);
+      const plan = S.plan.laeufe.find((l) => l.datum === d);
+      if (!isRunDay(i) && !list.length && !plan) return '';
+      return `<div class="card run-day">
+        <div class="rd-head"><b>${WD[i]}, ${dm(d)}</b>${d === t ? '<span class="pill">Heute</span>' : ''}${isRunDay(i) ? '<span class="pill mute">Lauftag</span>' : ''}</div>
+        ${plan ? `<p class="plan-run"><b>Geplant: ${esc(plan.titel)}</b>${esc(plan.inhalt)}</p>` : ''}
+        ${list.map(runCard).join('') || `<button class="btn ghost" data-act="runDay" data-date="${d}">+ Lauf eintragen</button>`}
+      </div>`;
+    })
+    .join('');
+  return `${readyBanner()}${strip}${rows}<button class="btn primary big" data-act="addRun">Lauf hinzufügen</button>`;
+}
+
+function runCard(r) {
+  const k = r.images.length;
+  return `<button class="run" data-act="editRun" data-id="${r.id}">
+    ${k ? `<div class="thumbs">${r.images.map(thumbHtml).join('')}</div>` : ''}
+    <div class="run-meta">${r.feel ? `<span class="pill">Gefühl ${r.feel}/10</span>` : ''}<span>${k} Screenshot${k === 1 ? '' : 's'}</span><span class="edit">Bearbeiten</span></div>
+    ${r.note ? `<p>${esc(r.note)}</p>` : ''}</button>`;
+}
+
+function openRunSheet(run, date) {
+  const isNew = !run;
+  const d = isNew ? { id: uid(), date: date || today(), feel: null, note: '', images: [] } : clone(run);
+  const added = [];
+  let busy = false;
+  openSheet({
+    html: () => `<h3>${isNew ? 'Lauf hinzufügen' : 'Lauf bearbeiten'}</h3>
+      <label class="fl">Datum<input type="date" value="${d.date}" data-in="runDate"></label>
+      <div class="fl">Screenshots (Zusammenfassung, Puls, Splits …)
+        <div class="thumbs edit">
+          ${d.images.map((im) => `<span class="th"><span data-act="viewImg" data-id="${im.id}">${thumbHtml(im)}</span><button data-act="rmImg" data-id="${im.id}" aria-label="Bild entfernen">×</button></span>`).join('')}
+          <label class="th add"><input type="file" accept="image/*" multiple class="vh" data-in="runFiles">${busy ? '…' : '+'}</label>
+        </div>
+        ${busy ? '<small class="mut">Bilder werden gespeichert …</small>' : ''}
+      </div>
+      <div class="fl">Gefühl (optional)
+        <div class="chips10">${Array.from({ length: 10 }, (_, k) => `<button class="${d.feel === k + 1 ? 'on' : ''}" data-act="feel" data-v="${k + 1}">${k + 1}</button>`).join('')}</div>
+      </div>
+      <label class="fl">Notiz (optional)<textarea rows="3" data-in="runNote" placeholder="z. B. Strecke, Wetter, wie es lief">${esc(d.note)}</textarea></label>
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="save">Speichern</button>
+        ${isNew ? '' : '<button class="btn big danger" data-act="del">Lauf löschen</button>'}
+        <button class="btn big" data-act="cancel">Abbrechen</button>
+      </div>`,
+    acts: {
+      feel: (el) => {
+        const v = Number(el.dataset.v);
+        d.feel = d.feel === v ? null : v;
+        redrawSheet();
+      },
+      viewImg: (el) => viewImage(el.dataset.id),
+      rmImg: (el) => {
+        d.images = d.images.filter((im) => im.id !== el.dataset.id);
+        redrawSheet();
+      },
+      save: async () => {
+        if (busy) return toast('Bilder werden noch gespeichert …');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return toast('Bitte ein Datum wählen');
+        d.note = d.note.trim();
+        const old = isNew ? [] : run.images.map((im) => im.id);
+        const keep = new Set(d.images.map((im) => im.id));
+        const idx = S.runs.findIndex((r) => r.id === d.id);
+        if (idx >= 0) S.runs[idx] = d;
+        else S.runs.push(d);
+        await db.put('runs', d);
+        for (const id of old.concat(added)) if (!keep.has(id)) await db.del('images', id);
+        closeSheet('saved');
+        render();
+      },
+      del: async (el) => {
+        if (!arm(el)) return;
+        S.runs = S.runs.filter((r) => r.id !== d.id);
+        await db.del('runs', d.id);
+        for (const id of new Set(run.images.map((im) => im.id).concat(added))) await db.del('images', id);
+        closeSheet('saved');
+        render();
+      },
+      cancel: () => closeSheet(),
+    },
+    ins: {
+      runDate: (el) => { d.date = el.value; },
+      runNote: (el) => { d.note = el.value; },
+      runFiles: async (el, type) => {
+        if (type !== 'change' || !el.files.length) return;
+        busy = true;
+        const files = Array.from(el.files);
+        redrawSheet();
+        try {
+          const imgs = await storeImages(files);
+          imgs.forEach((im) => { d.images.push(im); added.push(im.id); });
+        } catch {
+          toast('Bild konnte nicht gespeichert werden');
+        }
+        busy = false;
+        if (sheetCtx && sheetCtx.id === d.id) redrawSheet();
+      },
+    },
+    id: d.id,
+    // Abbruch: neu hinzugefügte Bilder wieder entfernen
+    onClose: (r) => { if (r !== 'saved') added.forEach((id) => db.del('images', id)); },
+  });
+}
+
+// ----- Ernährung & Gewicht
+
+const PROTEIN = [['ja', 'ja'], ['teilweise', 'teilw.'], ['nein', 'nein']];
+
+function avgHtml() {
+  const a = weekAvg(S.weekStart);
+  const p = weekAvg(addDays(S.weekStart, -7));
+  let sub = a ? `${a.n} von 7 Tagen` : 'noch kein Gewicht eingetragen';
+  if (a && p) {
+    const diff = Math.round((a.avg - p.avg) * 10) / 10;
+    sub += ` · Vorwoche ${fmt(p.avg, 1)} (${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmt(Math.abs(diff), 1)})`;
+  }
+  return `<small>Ø Gewicht diese Woche</small><b>${a ? `${fmt(a.avg, 1)} kg` : '–'}</b><span>${sub}</span>`;
+}
+
+function viewFood() {
+  const t = today();
+  const rows = weekDays(S.weekStart)
+    .map((d, i) => {
+      const r = S.days[d] || {};
+      const imgs = r.images || [];
+      return `<div class="card food ${d === t ? 'today' : ''}">
+        <div class="food-top">
+          <div class="food-day"><b>${WD[i]}</b><small>${dm(d)}</small></div>
+          <div class="food-w"><input inputmode="decimal" autocomplete="off" placeholder="–" value="${r.weight != null ? fmt(r.weight, 1) : ''}" data-in="weight" data-date="${d}" aria-label="Morgengewicht ${WD[i]} in kg"><span>kg</span></div>
+          <div class="seg" role="group" aria-label="Protein-Ziel erreicht">
+            ${PROTEIN.map(([v, l]) => `<button class="${r.protein === v ? `on ${v}` : ''}" data-act="protein" data-date="${d}" data-v="${v}">${l}</button>`).join('')}
+          </div>
+        </div>
+        <div class="food-bot">
+          <label class="btn ghost sm"><input type="file" accept="image/*" multiple class="vh" data-in="foodFiles" data-date="${d}">Foto${imgs.length ? ` (${imgs.length})` : ''}</label>
+          <input class="food-note" placeholder="Notiz" autocomplete="off" value="${esc(r.note || '')}" data-in="foodNote" data-date="${d}" aria-label="Notiz ${WD[i]}">
+        </div>
+        ${imgs.length ? `<div class="thumbs">${imgs.map((im) => `<span data-act="foodImg" data-date="${d}" data-id="${im.id}">${thumbHtml(im)}</span>`).join('')}</div>` : ''}
+      </div>`;
+    })
+    .join('');
+  return `${readyBanner()}<div class="card avg" id="avgCard">${avgHtml()}</div>
+    <div class="food-cols"><span>Tag</span><span>Morgengewicht</span><span>Protein-Ziel erreicht?</span></div>${rows}`;
+}
+
+// ----- Check-in
+
+function viewCheckin() {
+  const ws = S.weekStart;
+  const st = weekStatus(ws);
+  const W = weekRec(ws);
+  return `<div class="page-head"><button class="ic" data-act="back" aria-label="Zurück">‹</button><h1>Check-in KW ${isoWeek(ws)}</h1></div>
+  <div class="card status ${st.complete ? 'ok' : ''}">
+    <b>${st.complete ? 'Woche komplett – Check-in bereit' : 'Woche noch nicht komplett'}</b>
+    <ul>${st.items.map((it) => `<li class="${it.ok ? 'ok' : ''}"><i>${it.ok ? '✓' : '○'}</i>${esc(it.label)}</li>`).join('')}</ul>
+    ${st.complete ? '' : '<small>Du kannst den Check-in trotzdem jederzeit erstellen.</small>'}
+  </div>
+  <div class="card">
+    <h2>Noch ausfüllen</h2>
+    <label class="fl">Schlaf Ø (Stunden)<input inputmode="decimal" autocomplete="off" placeholder="z. B. 7,5" value="${esc(W.schlaf)}" data-in="ci" data-f="schlaf"></label>
+    <div class="fl">Stress (1–10)
+      <div class="chips10">${Array.from({ length: 10 }, (_, k) => `<button class="${W.stress === k + 1 ? 'on' : ''}" data-act="stress" data-v="${k + 1}">${k + 1}</button>`).join('')}</div>
+    </div>
+    <label class="fl">Beschwerden<textarea rows="2" placeholder="z. B. keine" data-in="ci" data-f="beschwerden">${esc(W.beschwerden)}</textarea></label>
+    <label class="fl">Termine nächste Woche<textarea rows="2" placeholder="Termine, Besonderheiten" data-in="ci" data-f="termine">${esc(W.termine)}</textarea></label>
+  </div>
+  <div class="card"><h2>Vorschau</h2><pre id="ciText">${esc(buildCheckinText(ws))}</pre></div>
+  <button class="btn primary big two" data-act="share">Check-in teilen<small id="shareSub"></small></button>
+  <div class="row"><button class="btn big" data-act="pdf">Als PDF exportieren</button><button class="btn big" data-act="copy">Text kopieren</button></div>
+  <p class="mut small">Kommt der Text beim Teilen in der anderen App nicht an: erst „Text kopieren“, dann teilen und dort einfügen.</p>
+  <div class="card sent">
+    ${W.sent
+      ? `<b>✓ Als gesendet markiert${W.sentAt ? ` (${dm(W.sentAt)})` : ''}</b><button class="btn" data-act="toggleSent">Zurücknehmen</button>`
+      : '<button class="btn big" data-act="toggleSent">Als gesendet markieren</button>'}
+    <small>Die Daten bleiben in jedem Fall gespeichert.</small>
+  </div>`;
+}
+
+function shareUi() {
+  const el = $('#shareSub');
+  if (!el) return;
+  if (!S.share || !S.share.ready) el.textContent = 'Bilder werden vorbereitet …';
+  else {
+    const k = S.share.files.length;
+    el.textContent = k ? `Text + ${k} Bild${k === 1 ? '' : 'er'}` : 'nur Text (keine Bilder in dieser Woche)';
+  }
+}
+
+// Lädt die Bilder der Woche vorab. Teilen muss direkt aus dem Tipp heraus passieren,
+// deshalb dürfen die Dateien dann nicht erst geladen werden.
+async function prepareShare() {
+  const ws = S.weekStart;
+  const token = uid();
+  S.share = { ws, token, ready: false, files: [], imgs: [] };
+  shareUi();
+  const files = [];
+  const imgs = [];
+  const kw = isoWeek(ws);
+  for (const it of weekImages(ws)) {
+    const rec = await db.get('images', it.id);
+    if (!rec) continue;
+    const d = parseYmd(it.date);
+    const ext = rec.type === 'image/jpeg' ? 'jpg' : (rec.type.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '');
+    const kind = it.kind === 'Lauf' ? 'Lauf' : 'Ernaehrung';
+    const name = `KW${kw}_${wdName(it.date)}-${pad(d.getDate())}-${pad(d.getMonth() + 1)}_${kind}_${it.idx}.${ext}`;
+    files.push(new File([rec.buf], name, { type: rec.type }));
+    imgs.push({
+      label: `${wdName(it.date)} ${dm(it.date)} – ${it.kind} (${it.idx}/${it.n})`,
+      bytes: new Uint8Array(rec.buf),
+      w: rec.w,
+      h: rec.h,
+      jpeg: rec.type === 'image/jpeg' && rec.w > 0 && rec.h > 0,
+    });
+  }
+  if (!S.share || S.share.token !== token) return;
+  S.share = { ws, token, ready: true, files, imgs };
+  shareUi();
+}
+
+function askSent() {
+  const W = weekRec(S.weekStart);
+  if (W.sent) return;
+  ask({ title: 'Check-in gesendet?', text: 'Woche als „gesendet“ markieren? Die Daten bleiben gespeichert.', ok: 'Ja, gesendet', cancel: 'Noch nicht' }).then(async (yes) => {
+    if (!yes) return;
+    W.sent = true;
+    W.sentAt = today();
+    await db.put('weeks', W);
+    render();
+  });
+}
+
+function doShare() {
+  const text = buildCheckinText(S.weekStart);
+  if (!S.share || !S.share.ready) return toast('Bilder werden noch vorbereitet …');
+  if (!navigator.share) {
+    copyText(text).then((ok) => toast(ok ? 'Teilen geht hier nicht – Text wurde kopiert' : 'Teilen wird hier nicht unterstützt'));
+    return;
+  }
+  const data = { text };
+  const files = S.share.files;
+  let dropped = false;
+  if (files.length) {
+    if (navigator.canShare && navigator.canShare({ files })) data.files = files;
+    else dropped = true;
+  }
+  navigator.share(data).then(
+    () => {
+      if (dropped) toast('Bilder konnten nicht mitgeteilt werden – bitte PDF nutzen');
+      askSent();
+    },
+    (err) => {
+      if (err && err.name === 'AbortError') return;
+      copyText(text).then((ok) => toast(ok ? 'Teilen fehlgeschlagen – Text wurde kopiert' : 'Teilen fehlgeschlagen'));
+    },
+  );
+}
+
+function doPdf() {
+  if (!S.share || !S.share.ready) return toast('Bilder werden noch vorbereitet …');
+  const ws = S.weekStart;
+  const lines = buildCheckinText(ws).split('\n');
+  const title = lines.shift();
+  const usable = S.share.imgs.filter((im) => im.jpeg);
+  const skipped = S.share.imgs.length - usable.length;
+  if (skipped) lines.push('', `Hinweis: ${skipped} Bild(er) konnten nicht ins PDF übernommen werden.`);
+  let blob;
+  try {
+    blob = buildPdf({ title, text: lines.join('\n'), images: usable });
+  } catch (e) {
+    return toast('PDF konnte nicht erstellt werden');
+  }
+  saveFile(blob, `Check-in_KW${isoWeek(ws)}_${parseYmd(ws).getFullYear()}.pdf`);
+}
+
+// ----- Einstellungen
+
+function viewSettings() {
+  const units = S.plan.einheiten
+    .map((u) => `${esc(u.name)} (${u.tag || '–'}${u.pflicht ? '' : ', optional'}, ${u.uebungen.length} ${u.uebungen.length === 1 ? 'Übung' : 'Übungen'})`)
+    .join('<br>');
+  const nImg = S.runs.reduce((a, r) => a + r.images.length, 0) + Object.values(S.days).reduce((a, d) => a + d.images.length, 0);
+  return `<div class="page-head"><button class="ic" data-act="back" aria-label="Zurück">‹</button><h1>Einstellungen</h1></div>
+  <div class="card">
+    <h2>Trainingsplan</h2>
+    <p class="mut">Aktuell: <b>${esc(S.plan.name)}</b><br>${units}</p>
+    <label class="fl">Neuen Plan als JSON einfügen
+      <textarea id="planIn" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder='{ "name": "…", "einheiten": [ … ] }'></textarea></label>
+    <div id="planMsg"></div>
+    <button class="btn primary big" data-act="importPlan">Plan importieren</button>
+    <div class="row"><button class="btn" data-act="copyPlan">Plan kopieren</button><button class="btn" data-act="resetPlan">Standardplan</button></div>
+    <details><summary>JSON-Format (Kurzfassung)</summary>
+      <pre>{
+  "name": "Phase 2",
+  "lauftage": ["Do", "So"],
+  "einheiten": [
+    {
+      "id": "ok-a",
+      "name": "Oberkörper A",
+      "kurz": "OK A",
+      "untertitel": "Brust/Schulter",
+      "tag": "Mo",
+      "pflicht": true,
+      "uebungen": [
+        { "name": "Bankdrücken (Langhantel)",
+          "saetze": 3, "wdhMin": 6, "wdhMax": 10,
+          "rir": "2", "pauseSek": 150 }
+      ]
+    }
+  ]
+}</pre>
+      <p class="mut small">Optional pro Übung: "supersatz": "A" (gleicher Buchstabe = ein Supersatz), "kurzhantel": true, "koerpergewicht": true, "proSeite": true, "alternativen": ["…"], "hinweis": "…". Die ids ok-a, ok-b, uk, ok-c sollten gleich bleiben. Die vollständige Beschreibung steht in der Datei Plan-Format.md.</p>
+    </details>
+  </div>
+  <div class="card">
+    <h2>Datensicherung</h2>
+    <p class="mut">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, z. B. in „Dateien“ oder iCloud Drive.</p>
+    <button class="btn big" data-act="exportBackup">Backup exportieren</button>
+    <label class="btn big"><input type="file" class="vh" accept=".json,application/json" data-in="backupFile">Backup importieren</label>
+    <p class="mut small">Gespeichert: Trainings ${S.workouts.length} · Läufe ${S.runs.length} · Ernährungstage ${Object.keys(S.days).length} · Bilder ${nImg}</p>
+  </div>
+  <div class="card">
+    <h2>App</h2>
+    <p class="mut">Version ${APP_VERSION}</p>
+    <button class="btn" data-act="reloadApp">Neu laden und aktualisieren</button>
+  </div>`;
+}
+
+function b64(buf) {
+  const u = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function unb64(str) {
+  const s = atob(str);
+  const u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u.buffer;
+}
+
+async function exportBackup() {
+  toast('Backup wird erstellt …');
+  const images = await db.getAll('images');
+  const head = {
+    app: 'trainings-tracker',
+    format: 1,
+    exportedAt: new Date().toISOString(),
+    plan: S.plan,
+    workouts: S.workouts,
+    runs: S.runs,
+    days: Object.values(S.days),
+    weeks: Object.values(S.weeks),
+  };
+  const parts = [JSON.stringify(head).slice(0, -1), ',"images":['];
+  images.forEach((im, i) => parts.push((i ? ',' : '') + JSON.stringify({ id: im.id, type: im.type, w: im.w, h: im.h, data: b64(im.buf) })));
+  parts.push(']}');
+  const blob = new Blob(parts, { type: 'application/json' });
+  const name = `tracker-backup-${today()}.json`;
+  const mb = blob.size / 1048576;
+  $('#toast').hidden = true;
+  // Eigener Tipp zum Sichern, weil das Teilen-Menü nur direkt aus einem Tipp heraus öffnen darf
+  openSheet({
+    html: () => `<h3>Backup ist fertig</h3>
+      <p class="mut">${esc(name)} · ${fmt(mb < 0.1 ? 0.1 : mb, 1)} MB · Bilder: ${images.length}</p>
+      <div class="sheet-btns"><button class="btn primary big" data-act="ok">Datei sichern</button><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { ok: () => saveFile(blob, name), cancel: () => closeSheet() },
+  });
+}
+
+// ----- Backup prüfen: Eine Backup-Datei ist fremde Eingabe. Es wird nur übernommen, was dem
+// erwarteten Aufbau entspricht; alles andere wird verworfen.
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const sStr = (v, max = 4000) => (typeof v === 'string' ? v.slice(0, max) : '');
+const sNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const sInt = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+const sArr = (v) => (Array.isArray(v) ? v : []);
+const sImgs = (a) =>
+  sArr(a)
+    .filter((im) => im && ID_RE.test(im.id))
+    .map((im) => ({ id: im.id, thumb: THUMB_RE.test(im.thumb || '') ? im.thumb : '' }));
+
+function cleanBackup(data) {
+  const np = data.plan ? normalizePlan(data.plan) : null;
+  const workouts = sArr(data.workouts)
+    .map((w) => {
+      if (!w || !ID_RE.test(w.id) || !DATE_RE.test(w.date) || !w.unit) return null;
+      const un = normalizePlan({ einheiten: [w.unit] });
+      const unit = un.plan && un.plan.einheiten[0];
+      if (!unit) return null;
+      const n = unit.uebungen.length;
+      const swaps = {};
+      for (const [k, v] of Object.entries(w.swaps || {})) {
+        if (/^\d+$/.test(k) && Number(k) < n && typeof v === 'string' && v.trim()) swaps[k] = v.slice(0, 200);
+      }
+      const out = {
+        id: w.id,
+        date: w.date,
+        unitId: sStr(w.unitId, 100) || unit.id,
+        unit,
+        startTs: sNum(w.startTs),
+        endTs: sNum(w.endTs),
+        durationSec: sNum(w.durationSec),
+        finished: w.finished === true,
+        swaps,
+        sets: sArr(w.sets)
+          .filter((x) => x && ID_RE.test(x.id) && sInt(x.ex, 0, n - 1) != null && sInt(x.reps, 0, 10000) != null)
+          .map((x) => ({
+            id: x.id,
+            ex: x.ex,
+            name: sStr(x.name, 200) || unit.uebungen[x.ex].name,
+            weight: sNum(x.weight),
+            reps: x.reps,
+            rir: sInt(x.rir, 0, 4),
+            ts: sNum(x.ts) || 0,
+          })),
+      };
+      if (typeof w.manual === 'boolean') out.manual = w.manual;
+      return out;
+    })
+    .filter(Boolean);
+  const runs = sArr(data.runs)
+    .filter((r) => r && ID_RE.test(r.id) && DATE_RE.test(r.date))
+    .map((r) => ({ id: r.id, date: r.date, feel: sInt(r.feel, 1, 10), note: sStr(r.note), images: sImgs(r.images) }));
+  const days = sArr(data.days)
+    .filter((d) => d && DATE_RE.test(d.date))
+    .map((d) => ({
+      date: d.date,
+      weight: sNum(d.weight) != null && d.weight >= 20 && d.weight <= 300 ? d.weight : null,
+      protein: ['ja', 'teilweise', 'nein'].includes(d.protein) ? d.protein : null,
+      note: sStr(d.note),
+      images: sImgs(d.images),
+    }));
+  const weeks = sArr(data.weeks)
+    .filter((w) => w && DATE_RE.test(w.start))
+    .map((w) => ({
+      start: w.start,
+      schlaf: sStr(w.schlaf, 20),
+      stress: sInt(w.stress, 1, 10),
+      beschwerden: sStr(w.beschwerden),
+      termine: sStr(w.termine),
+      sent: w.sent === true,
+      sentAt: DATE_RE.test(w.sentAt || '') ? w.sentAt : null,
+    }));
+  const images = sArr(data.images)
+    .filter((im) => im && ID_RE.test(im.id) && typeof im.data === 'string' && /^[A-Za-z0-9+/=]*$/.test(im.data))
+    .map((im) => ({
+      id: im.id,
+      type: /^image\/[a-z0-9.+-]{1,30}$/.test(im.type || '') ? im.type : 'application/octet-stream',
+      w: sInt(im.w, 0, 20000) || 0,
+      h: sInt(im.h, 0, 20000) || 0,
+      buf: unb64(im.data),
+    }));
+  return { plan: np && np.plan, workouts, runs, days, weeks, images };
+}
+
+async function importBackup(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    return toast('Datei ist nicht lesbar');
+  }
+  if (!data || data.app !== 'trainings-tracker' || !Array.isArray(data.workouts)) return toast('Das ist kein Backup dieser App');
+  // Erst vollständig prüfen, dann erst die vorhandenen Daten ersetzen
+  let clean;
+  try {
+    clean = cleanBackup(data);
+  } catch {
+    return toast('Backup ist beschädigt und wurde nicht eingespielt');
+  }
+  const yes = await ask({
+    title: 'Backup einspielen?',
+    text: `Backup vom ${String(data.exportedAt || '').slice(0, 10)}: Trainings ${clean.workouts.length}, Läufe ${clean.runs.length}, Bilder ${clean.images.length}. Alle Daten auf diesem Gerät werden dadurch ersetzt.`,
+    ok: 'Ersetzen',
+    danger: true,
+  });
+  if (!yes) return;
+  let ok = true;
+  try {
+    for (const st of STORES) await db.clear(st);
+    if (clean.plan) await db.kvSet('plan', clean.plan);
+    await db.putAll('workouts', clean.workouts);
+    await db.putAll('runs', clean.runs);
+    await db.putAll('days', clean.days);
+    await db.putAll('weeks', clean.weeks);
+    for (const im of clean.images) await db.put('images', im);
+  } catch {
+    ok = false;
+  }
+  await loadData();
+  S.wo = null;
+  S.rest = null;
+  render();
+  toast(ok ? 'Backup eingespielt' : 'Import fehlgeschlagen');
+}
+
+// ---------------------------------------------------------------- Rendern
+
+function render() {
+  const key = `${S.view}|${S.tab}|${S.wo ? 'wo' : ''}`;
+  const keepY = key === S.lastKey ? window.scrollY : 0;
+  S.lastKey = key;
+
+  let html;
+  if (S.view === 'checkin') html = viewCheckin();
+  else if (S.view === 'settings') html = viewSettings();
+  else if (S.tab === 'gym') html = S.wo ? viewWorkout() : viewGym();
+  else if (S.tab === 'runs') html = viewRuns();
+  else html = viewFood();
+  $('#main').innerHTML = html;
+
+  // Kopfzeile und Tab-Leiste
+  const ws = S.weekStart;
+  const cur = ws === mondayOf(today());
+  const lbl = $('#weekLabel');
+  lbl.innerHTML = `<b>KW ${isoWeek(ws)}</b><small>${dm(ws)}–${dm(addDays(ws, 6))}</small>`;
+  lbl.classList.toggle('other', !cur);
+  const st = weekStatus(ws);
+  $('#btnCheckin').classList.toggle('ready', st.complete && !S.weeks[ws]?.sent);
+  $('#btnCheckin').classList.toggle('on', S.view === 'checkin');
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', S.view === 'main' && b.dataset.tab === S.tab));
+
+  window.scrollTo(0, keepY);
+  if (S.view === 'checkin') shareUi();
+  saveUi();
+  tick();
+}
+
+function setWeek(ws) {
+  S.weekStart = ws;
+  const t = today();
+  S.selDay = inWeek(t, ws) ? t : ws;
+  S.wo = null;
+  if (S.view === 'checkin') prepareShare();
+  render();
+}
+
+// ---------------------------------------------------------------- Aktionen (Tipps)
+
+const ACT = {
+  tab: (el) => {
+    S.tab = el.dataset.tab;
+    S.view = 'main';
+    render();
+  },
+  weekPrev: () => setWeek(addDays(S.weekStart, -7)),
+  weekNext: () => setWeek(addDays(S.weekStart, 7)),
+  weekToday: () => setWeek(mondayOf(today())),
+  openCheckin: () => {
+    S.view = 'checkin';
+    prepareShare();
+    render();
+  },
+  openSettings: () => {
+    S.view = 'settings';
+    render();
+  },
+  back: () => {
+    S.view = 'main';
+    render();
+  },
+
+  // Gym
+  selDay: (el) => {
+    S.selDay = el.dataset.date;
+    render();
+  },
+  openUnit: (el) => {
+    const unit = S.plan.einheiten.find((u) => u.id === el.dataset.id);
+    if (!unit) return;
+    const existing = pickWorkout(unit.id);
+    if (existing) return openWorkout(existing);
+    const t = today();
+    const sel = S.selDay;
+    const start = (date, manual) => {
+      const same = S.workouts.find((w) => w.unitId === unit.id && w.date === date);
+      if (!inWeek(date, S.weekStart)) S.weekStart = mondayOf(date);
+      S.selDay = date;
+      openWorkout(
+        same || {
+          id: uid(), date, manual, unitId: unit.id, unit: clone(unit),
+          startTs: null, endTs: null, durationSec: null, finished: false, swaps: {}, sets: [], _draft: true,
+        },
+      );
+    };
+    if (sel === t) return start(t, false);
+    // Ein anderer Tag ist ausgewählt: nachfragen, statt stillschweigend ohne Uhr zu starten
+    openSheet({
+      html: () => `<h3>${esc(unit.name)} starten</h3>
+        <p class="mut">Ausgewählt: ${wdName(sel)}, ${dm(sel)} · Heute: ${wdName(t)}, ${dm(t)}</p>
+        <div class="sheet-btns">
+          <button class="btn primary big two" data-act="now">Heute trainieren<small>${wdName(t)}, ${dm(t)} · mit Uhr und Pausen-Countdown</small></button>
+          <button class="btn big two" data-act="other">Für ${wdName(sel)}, ${dm(sel)} eintragen<small>Nachtrag · ohne Uhr und Countdown</small></button>
+          <button class="btn big" data-act="cancel">Abbrechen</button>
+        </div>`,
+      acts: {
+        now: () => { closeSheet(); start(t, false); },
+        other: () => { closeSheet(); start(sel, true); },
+        cancel: () => closeSheet(),
+      },
+    });
+  },
+  openWorkout: (el) => {
+    const w = S.workouts.find((x) => x.id === el.dataset.id);
+    if (w) openWorkout(w);
+  },
+  woBack: () => {
+    S.wo = null;
+    render();
+  },
+  toggleEx: (el) => {
+    const i = Number(el.dataset.i);
+    S.openEx = S.openEx === i ? -1 : i;
+    render();
+  },
+  step: (el) => {
+    const i = Number(el.dataset.i);
+    const d = Number(el.dataset.d);
+    const ex = S.wo.unit.uebungen[i];
+    const e = entryFor(i);
+    if (el.dataset.f === 'weight') {
+      let v = num(e.weight);
+      const st = ex.schritt || (ex.kurzhantel ? (v != null && v + (d < 0 ? -0.01 : 0) >= 10 ? 2 : 1) : 2.5);
+      v = v == null ? (d > 0 ? st : 0) : Math.max(0, v + d * st);
+      e.weight = fmt(v);
+      $(`#w${i}`).value = e.weight;
+    } else {
+      let v = num(e.reps);
+      v = v == null ? repsDefault(i) : Math.max(0, v + d);
+      e.reps = String(v);
+      $(`#r${i}`).value = e.reps;
+    }
+  },
+  rir: (el) => {
+    const e = entryFor(Number(el.dataset.i));
+    const v = Number(el.dataset.v);
+    e.rir = e.rir === v ? null : v;
+    el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === e.rir));
+  },
+  logSet: (el) => logSet(Number(el.dataset.i)),
+  editSet: (el) => openEditSet(el.dataset.id),
+  swap: (el) => openSwap(Number(el.dataset.i)),
+  finish: () => finishFlow(false),
+  editDuration: () => openEditDuration(),
+  reopen: async () => {
+    const wo = S.wo;
+    wo.finished = false;
+    wo.endTs = null;
+    // Uhr läuft dort weiter, wo sie stand (nicht bei Nachträgen)
+    const manual = isManual(wo);
+    wo.manual = manual;
+    wo.startTs = manual ? null : Date.now() - (wo.durationSec || 0) * 1000;
+    S.askedFinish = true;
+    await saveWorkout(wo);
+    render();
+  },
+  deleteWorkout: async () => {
+    const wo = S.wo;
+    const yes = await ask({
+      title: 'Training löschen?',
+      text: `${wo.unit.name} vom ${wdName(wo.date)} ${dm(wo.date)} mit ${wo.sets.length} Sätzen wird endgültig gelöscht.`,
+      ok: 'Löschen',
+      danger: true,
+    });
+    if (!yes) return;
+    S.workouts = S.workouts.filter((w) => w.id !== wo.id);
+    await db.del('workouts', wo.id);
+    S.wo = null;
+    S.rest = null;
+    render();
+  },
+  restAdd: () => {
+    if (!S.rest) return;
+    S.rest.end = Math.max(S.rest.end, Date.now()) + 30000;
+    S.rest.total = Math.max(S.rest.total, Math.round((S.rest.end - Date.now()) / 1000));
+    S.rest.done = false;
+    saveUi();
+    tick();
+  },
+  restSkip: () => stopRest(),
+
+  // Läufe
+  addRun: () => openRunSheet(null, inWeek(today(), S.weekStart) ? today() : S.weekStart),
+  runDay: (el) => {
+    const r = S.runs.find((x) => x.date === el.dataset.date);
+    openRunSheet(r || null, el.dataset.date);
+  },
+  editRun: (el) => {
+    const r = S.runs.find((x) => x.id === el.dataset.id);
+    if (r) openRunSheet(r);
+  },
+
+  // Ernährung
+  protein: async (el) => {
+    const r = dayRec(el.dataset.date);
+    r.protein = r.protein === el.dataset.v ? null : el.dataset.v;
+    await saveDay(el.dataset.date);
+    render();
+  },
+  foodImg: (el) => {
+    const { date, id } = el.dataset;
+    viewImage(id, async () => {
+      const r = dayRec(date);
+      r.images = r.images.filter((im) => im.id !== id);
+      await saveDay(date);
+      await db.del('images', id);
+      render();
+    });
+  },
+
+  // Check-in
+  stress: async (el) => {
+    const W = weekRec(S.weekStart);
+    const v = Number(el.dataset.v);
+    W.stress = W.stress === v ? null : v;
+    await db.put('weeks', W);
+    render();
+  },
+  share: () => doShare(),
+  pdf: () => doPdf(),
+  copy: async () => {
+    const ok = await copyText(buildCheckinText(S.weekStart));
+    toast(ok ? 'Text kopiert' : 'Kopieren nicht möglich');
+  },
+  toggleSent: async () => {
+    const W = weekRec(S.weekStart);
+    W.sent = !W.sent;
+    W.sentAt = W.sent ? today() : null;
+    await db.put('weeks', W);
+    render();
+  },
+
+  // Einstellungen
+  importPlan: async () => {
+    const { plan, errors } = parsePlanText($('#planIn').value);
+    const msg = $('#planMsg');
+    if (!plan) {
+      msg.innerHTML = `<div class="err"><b>Plan nicht übernommen:</b><ul>${errors.slice(0, 8).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
+      return;
+    }
+    S.plan = plan;
+    await db.kvSet('plan', plan);
+    render();
+    toast(`Plan „${plan.name}“ importiert`);
+  },
+  copyPlan: async () => {
+    const ok = await copyText(JSON.stringify(S.plan, null, 2));
+    toast(ok ? 'Plan als JSON kopiert' : 'Kopieren nicht möglich');
+  },
+  resetPlan: async () => {
+    const yes = await ask({ title: 'Standardplan wiederherstellen?', text: 'Der aktuelle Plan wird durch den mitgelieferten Plan ersetzt. Eingetragene Trainings bleiben erhalten.', ok: 'Wiederherstellen' });
+    if (!yes) return;
+    S.plan = normalizePlan(DEFAULT_PLAN).plan;
+    await db.kvSet('plan', S.plan);
+    render();
+    toast('Standardplan aktiv');
+  },
+  exportBackup: () => exportBackup(),
+  reloadApp: async () => {
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg) await reg.update();
+    } catch {}
+    location.reload();
+  },
+};
+
+// ---------------------------------------------------------------- Eingaben
+
+let ciTimer;
+let noteTimer;
+const IN = {
+  entry: (el) => {
+    entryFor(Number(el.dataset.i))[el.dataset.f] = el.value;
+  },
+  woDate: async (el, type) => {
+    if (type !== 'change' || !/^\d{4}-\d{2}-\d{2}$/.test(el.value)) return;
+    const wo = S.wo;
+    wo.date = el.value;
+    if (!wo._draft) await saveWorkout(wo);
+    render();
+  },
+  weight: async (el, type) => {
+    if (type !== 'change') return;
+    const date = el.dataset.date;
+    const raw = el.value.trim();
+    const v = num(raw);
+    if (raw !== '' && (v == null || v < 20 || v > 300)) {
+      toast('Bitte ein Gewicht in kg eingeben, z. B. 78,4');
+      el.value = S.days[date]?.weight != null ? fmt(S.days[date].weight, 1) : '';
+      return;
+    }
+    const r = dayRec(date);
+    r.weight = v == null ? null : Math.round(v * 10) / 10;
+    el.value = r.weight != null ? fmt(r.weight, 1) : '';
+    await saveDay(date);
+    $('#avgCard').innerHTML = avgHtml();
+    render2Chrome();
+  },
+  foodNote: (el, type) => {
+    const date = el.dataset.date;
+    dayRec(date).note = el.value.trim();
+    clearTimeout(noteTimer);
+    if (type === 'change') saveDay(date);
+    else noteTimer = setTimeout(() => saveDay(date), 400);
+  },
+  foodFiles: async (el, type) => {
+    if (type !== 'change' || !el.files.length) return;
+    const date = el.dataset.date;
+    toast('Bilder werden gespeichert …');
+    try {
+      const imgs = await storeImages(el.files);
+      dayRec(date).images.push(...imgs);
+      await saveDay(date);
+      toast(imgs.length === 1 ? 'Bild gespeichert' : `${imgs.length} Bilder gespeichert`);
+    } catch {
+      toast('Bild konnte nicht gespeichert werden');
+    }
+    render();
+  },
+  ci: (el) => {
+    const W = weekRec(S.weekStart);
+    W[el.dataset.f] = el.value.trim();
+    $('#ciText').textContent = buildCheckinText(S.weekStart);
+    clearTimeout(ciTimer);
+    ciTimer = setTimeout(() => db.put('weeks', W), 400);
+  },
+  backupFile: (el, type) => {
+    if (type !== 'change' || !el.files.length) return;
+    const f = el.files[0];
+    el.value = '';
+    importBackup(f);
+  },
+};
+
+// Nur der Punkt am Check-in-Button, ohne die Ansicht neu aufzubauen
+function render2Chrome() {
+  const st = weekStatus(S.weekStart);
+  $('#btnCheckin').classList.toggle('ready', st.complete && !S.weeks[S.weekStart]?.sent);
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) {
+    if (e.target.id === 'modal') closeSheet();
+    return;
+  }
+  const act = el.dataset.act;
+  if (sheetCtx && el.closest('#sheet')) {
+    if (sheetCtx.acts && sheetCtx.acts[act]) sheetCtx.acts[act](el, e);
+    return;
+  }
+  if (ACT[act]) ACT[act](el, e);
+});
+
+function onInput(e) {
+  const el = e.target.closest && e.target.closest('[data-in]');
+  if (!el) return;
+  const k = el.dataset.in;
+  const h = sheetCtx && el.closest('#sheet') ? sheetCtx.ins && sheetCtx.ins[k] : IN[k];
+  if (h) h(el, e.type, e);
+}
+document.addEventListener('input', onInput);
+document.addEventListener('change', onInput);
+
+// Enter in einem Zahlenfeld der Satz-Eingabe trägt den Satz ein
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const el = e.target;
+  if (el.dataset && el.dataset.in === 'entry') {
+    e.preventDefault();
+    el.blur();
+    logSet(Number(el.dataset.i));
+  } else if (el.tagName === 'INPUT' && el.type !== 'file') el.blur();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') tick();
+  // Beim Verlassen der App das aktive Feld abschließen, damit die Eingabe gespeichert wird
+  else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+});
+
+// ---------------------------------------------------------------- Start
+
+async function loadData() {
+  const [plan, workouts, runs, days, weeks] = await Promise.all([
+    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'),
+  ]);
+  S.plan = (plan && normalizePlan(plan).plan) || normalizePlan(DEFAULT_PLAN).plan;
+  S.workouts = workouts;
+  S.runs = runs.map((r) => ({ ...r, images: r.images || [] }));
+  S.days = Object.fromEntries(days.map((d) => [d.date, { ...d, images: d.images || [] }]));
+  S.weeks = Object.fromEntries(weeks.map((w) => [w.start, w]));
+}
+
+async function init() {
+  try {
+    await loadData();
+  } catch (e) {
+    $('#main').innerHTML = `<div class="card"><h2>Speicher nicht verfügbar</h2><p class="mut">Die App kann nicht auf den lokalen Speicher zugreifen. Im privaten Modus von Safari funktioniert sie nicht.</p></div>`;
+    return;
+  }
+  loadUi();
+  render();
+  setInterval(tick, 500);
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+
+  // Offline-Modus. Beim Entwickeln auf localhost nur mit ?sw, damit Änderungen sofort sichtbar sind.
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  if ('serviceWorker' in navigator && (!local || location.search.includes('sw'))) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+
+init();
