@@ -6,7 +6,7 @@ import {
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
 
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -1868,6 +1868,19 @@ async function init() {
   // Offline-Modus. Beim Entwickeln auf localhost nur mit ?sw, damit Änderungen sofort sichtbar sind.
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
   if ('serviceWorker' in navigator && (!local || location.search.includes('sw'))) {
+    // Neue Version im Hintergrund geladen: einmal neu starten, damit sie sofort aktiv ist.
+    // Nicht mitten in einer Eingabe – dann gilt sie ab dem nächsten Öffnen.
+    if (navigator.serviceWorker.controller) {
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded) return;
+        reloaded = true;
+        const el = document.activeElement;
+        const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+        if (sheetCtx || typing) toast('Neue Version geladen – aktiv ab dem nächsten Öffnen');
+        else location.reload();
+      });
+    }
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }

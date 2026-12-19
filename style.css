@@ -15,7 +15,11 @@
   --top-h: 54px;
   --tab-h: 62px;
   --rest-h: 64px;
-  --sat: env(safe-area-inset-top, 0px);
+  --sat-raw: env(safe-area-inset-top, 0px);
+  /* iOS (ab 26) legt in Home-Bildschirm-Apps, die unter die Statusleiste reichen, einen Weichzeichner über
+     die Statusleiste und gut 30 px darunter. Reicht die App dorthin (Rand oben > 0), rückt die Kopfzeile um
+     34 px tiefer, damit ihr Inhalt scharf bleibt. Bei Rand 0 (Browser, Statusleiste "default") ändert sich nichts. */
+  --sat: calc(var(--sat-raw) + min(var(--sat-raw), 34px));
   --sab: env(safe-area-inset-bottom, 0px);
 }
 

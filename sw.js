@@ -1,8 +1,9 @@
 // Service Worker: macht die App offline nutzbar.
 // Strategie: sofort aus dem Cache antworten und im Hintergrund die neue Version holen.
-// Eine aktualisierte App erscheint deshalb beim zweiten Öffnen.
+// Bei jeder neuen App-Version den Namen CACHE erhöhen: Dann lädt die App die neuen Dateien und
+// startet sich einmal selbst neu (siehe app.js), sodass ein Update schon beim ersten Öffnen ankommt.
 
-const CACHE = 'tracker-v3';
+const CACHE = 'tracker-v4';
 const ASSETS = [
   './',
   'index.html',
@@ -22,7 +23,8 @@ self.addEventListener('install', (e) => {
   e.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(ASSETS))
+      // Immer frisch vom Server holen, nicht aus dem Zwischenspeicher des Browsers
+      .then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
