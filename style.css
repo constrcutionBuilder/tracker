@@ -295,6 +295,39 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .seg button.on.nein { background: var(--bad); }
 .food-bot { display: flex; gap: 8px; }
 .food-note { min-height: 44px; padding: 8px 12px; }
+/* Kalorien-Schnitt neben dem Gewichts-Schnitt */
+.avg2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.avg2 > div { display: flex; flex-direction: column; min-width: 0; }
+.avg2 b { font-size: 27px; white-space: nowrap; }
+
+/* ---------- Mahlzeiten ---------- */
+.meals { display: flex; flex-direction: column; gap: 6px; }
+.meal { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 12px; background: var(--s2); }
+.meal:active { background: var(--s3); }
+.meal-n { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.meal-n b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meal-n small { color: var(--mut); font-size: 12px; }
+.meal-k { flex: none; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+.meal-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.meal-tot { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; min-width: 0; padding-right: 2px; }
+.meal-tot b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.meal-tot small { color: var(--mut); font-size: 12px; }
+/* Sheet: Schätzung mit Foto, Spanne und Bestandteilen */
+.est { display: flex; align-items: center; gap: 12px; background: var(--s2); border-radius: 12px; padding: 10px; }
+.est .thumbs { flex: none; overflow: visible; padding: 0; }
+.est-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.est-t small { color: var(--mut); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+.est-t b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.est-t span { color: var(--mut); font-size: 13.5px; }
+.items { list-style: none; padding: 0; display: flex; flex-direction: column; font-size: 14.5px; }
+.items li { display: grid; grid-template-columns: 1fr 58px 76px; gap: 8px; padding: 6px 2px; border-top: 1px solid var(--line); }
+.items li:first-child { border-top: 0; }
+.items span + span { text-align: right; color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.again { display: flex; gap: 8px; }
+.again input { flex: 1; min-width: 0; }
+.again .btn { flex: none; color: var(--tx); font-size: 15px; }
+.spin { flex: none; width: 26px; height: 26px; margin-right: 4px; border-radius: 50%; border: 3px solid var(--s3); border-top-color: var(--acc); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Check-in, Einstellungen ---------- */
 .page-head { display: flex; align-items: center; gap: 4px; margin-left: -8px; }
@@ -320,6 +353,12 @@ details p { margin-top: 8px; }
 .err b { color: var(--bad); }
 .err ul { padding-left: 18px; margin-top: 4px; }
 #planIn { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.35; }
+#aiCard { scroll-margin-top: calc(var(--top-h) + var(--sat) + 12px); }
+.keyrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.keyrow span { display: flex; flex-direction: column; min-width: 0; }
+.keyrow small { color: var(--mut); font-size: 12.5px; }
+.keyrow b { font: 600 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; }
+.keyrow .btn { flex: none; }
 
 /* ---------- Sheet (von unten) ---------- */
 #modal { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.62); display: flex; align-items: flex-end; justify-content: center; }

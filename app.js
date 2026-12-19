@@ -6,8 +6,9 @@ import {
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
 import { mediaFor, preloadMedia, MEDIA_CREDIT } from './media.js';
+import { AI_MODELS, AI_DEFAULT_MODEL, estimateMeal } from './food.js';
 
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -18,7 +19,7 @@ const S = {
   plan: null,
   workouts: [],
   runs: [],
-  days: {},   // Datum -> { date, weight, protein, note, images }
+  days: {},   // Datum -> { date, weight, protein, note, images, meals }
   weeks: {},  // Montag -> { start, schlaf, stress, beschwerden, termine, sent, sentAt }
   tab: 'gym',
   view: 'main', // main | checkin | settings
@@ -32,6 +33,7 @@ const S = {
   askedFinish: false,
   rest: null,   // { end, total, done }
   share: null,  // vorbereitete Bilder für Teilen/PDF
+  ai: { key: '', model: AI_DEFAULT_MODEL }, // Foto-Erkennung: eigener API-Schlüssel (nur auf dem Gerät) und Modell
   lastKey: '',
 };
 
@@ -144,12 +146,44 @@ function fmtRir(sets) {
   return ` (RIR ${sets.map((s) => (s.rir == null ? '–' : rirLabel(s.rir))).join(', ')})`;
 }
 
-const dayRec = (date) => S.days[date] || (S.days[date] = { date, weight: null, protein: null, note: '', images: [] });
+const dayRec = (date) => S.days[date] || (S.days[date] = { date, weight: null, protein: null, note: '', images: [], meals: [] });
 async function saveDay(date) {
   const r = S.days[date];
   if (!r) return;
-  const empty = r.weight == null && !r.protein && !r.note && !r.images.length;
+  const empty = r.weight == null && !r.protein && !r.note && !r.images.length && !r.meals.length;
   if (empty) { delete S.days[date]; await db.del('days', date); } else await db.put('days', r);
+}
+
+// Mahlzeit: { id, ts, name, kcal, protein, carbs, fat, note, source: 'foto' | 'manuell' }
+// Bei 'foto' zusätzlich die Schätzung: imageId, thumb, min, max, conf, items [{ name, g, kcal }]
+
+// "1.850" – ganze Zahl mit Tausenderpunkt
+const kc = (n) => Math.round(n).toLocaleString('de-DE');
+
+// Summen der Mahlzeiten eines Tages (null = keine Mahlzeit erfasst)
+function dayTotals(date) {
+  const meals = S.days[date]?.meals || [];
+  if (!meals.length) return null;
+  const withP = meals.filter((m) => m.protein != null);
+  return {
+    kcal: meals.reduce((a, m) => a + m.kcal, 0),
+    protein: withP.length ? withP.reduce((a, m) => a + m.protein, 0) : null,
+    partP: withP.length < meals.length, // nicht bei jeder Mahlzeit ist Protein angegeben
+    est: meals.some((m) => m.source === 'foto'),
+  };
+}
+
+// Ø Kalorien und Protein pro Tag – nur über Tage, an denen Mahlzeiten erfasst sind
+function weekKcal(ws) {
+  const tots = weekDays(ws).map(dayTotals).filter(Boolean);
+  if (!tots.length) return null;
+  const p = tots.filter((t) => t.protein != null);
+  return {
+    n: tots.length,
+    kcal: tots.reduce((a, t) => a + t.kcal, 0) / tots.length,
+    protein: p.length ? p.reduce((a, t) => a + t.protein, 0) / p.length : null,
+    est: tots.some((t) => t.est),
+  };
 }
 
 const weekRec = (ws) =>
@@ -214,6 +248,14 @@ function buildCheckinText(ws) {
       ` | Ø ${avg ? fmt(avg.avg, 1) : '–'}`,
   );
   L.push('Protein-Ziel: ' + days.map((d, i) => `${WD[i]} ${S.days[d]?.protein || '–'}`).join(' | '));
+  const kw = weekKcal(ws);
+  if (kw) {
+    L.push(
+      `Kalorien (erfasste Mahlzeiten): Ø ${kc(kw.kcal)} kcal` +
+        (kw.protein != null ? ` | Protein Ø ${Math.round(kw.protein)} g` : '') +
+        ` | ${kw.n} von 7 Tagen${kw.est ? ', Werte aus Fotos geschätzt' : ''}`,
+    );
+  }
 
   const notes = days.filter((d) => S.days[d]?.note).map((d) => `${wdName(d)}: ${S.days[d].note}`);
   L.push(`Ernährung Notizen: ${notes.join('; ') || '–'}`);
@@ -1070,7 +1112,21 @@ function avgHtml() {
     const diff = Math.round((a.avg - p.avg) * 10) / 10;
     sub += ` · Vorwoche ${fmt(p.avg, 1)} (${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmt(Math.abs(diff), 1)})`;
   }
-  return `<small>Ø Gewicht diese Woche</small><b>${a ? `${fmt(a.avg, 1)} kg` : '–'}</b><span>${sub}</span>`;
+  // Daneben steht der Kalorien-Schnitt, sobald in der Woche Mahlzeiten erfasst sind (dann mit kurzer Überschrift)
+  const k = weekKcal(S.weekStart);
+  const w = `<small>Ø Gewicht${k ? '' : ' diese Woche'}</small><b>${a ? `${fmt(a.avg, 1)} kg` : '–'}</b><span>${sub}</span>`;
+  if (!k) return w;
+  const ksub = [`${k.n} ${k.n === 1 ? 'Tag' : 'Tage'} erfasst`, k.protein != null ? `Ø ${Math.round(k.protein)} g Protein` : '', k.est ? 'geschätzt' : '']
+    .filter(Boolean)
+    .join(' · ');
+  return `<div class="avg2"><div>${w}</div><div><small>Ø Kalorien pro Tag</small><b>${kc(k.kcal)} kcal</b><span>${ksub}</span></div></div>`;
+}
+
+function mealRow(m, date) {
+  const sub = [m.source === 'foto' ? 'geschätzt' : '', m.protein != null ? `${fmt(m.protein)} g Protein` : ''].filter(Boolean).join(' · ');
+  return `<button class="meal" data-act="editMeal" data-date="${date}" data-id="${esc(m.id)}">
+    <span class="meal-n"><b>${esc(m.name)}</b>${sub ? `<small>${sub}</small>` : ''}</span>
+    <span class="meal-k">${kc(m.kcal)} kcal</span></button>`;
 }
 
 function viewFood() {
@@ -1079,6 +1135,11 @@ function viewFood() {
     .map((d, i) => {
       const r = S.days[d] || {};
       const imgs = r.images || [];
+      const meals = r.meals || [];
+      const tot = dayTotals(d);
+      const totSub = tot
+        ? ['Gesamt', tot.protein != null ? `${tot.partP ? 'mind. ' : ''}${Math.round(tot.protein)} g Protein` : '', tot.est ? 'geschätzt' : ''].filter(Boolean).join(' · ')
+        : '';
       return `<div class="card food ${d === t ? 'today' : ''}">
         <div class="food-top">
           <div class="food-day"><b>${WD[i]}</b><small>${dm(d)}</small></div>
@@ -1092,11 +1153,252 @@ function viewFood() {
           <input class="food-note" placeholder="Notiz" autocomplete="off" value="${esc(r.note || '')}" data-in="foodNote" data-date="${d}" aria-label="Notiz ${WD[i]}">
         </div>
         ${imgs.length ? `<div class="thumbs">${imgs.map((im) => `<span data-act="foodImg" data-date="${d}" data-id="${im.id}">${thumbHtml(im)}</span>`).join('')}</div>` : ''}
+        ${meals.length ? `<div class="meals">${meals.map((m) => mealRow(m, d)).join('')}</div>` : ''}
+        <div class="meal-bar">
+          <button class="btn ghost sm" data-act="addMeal" data-date="${d}" aria-label="Mahlzeit hinzufügen ${WD[i]}">+ Mahlzeit</button>
+          ${tot ? `<div class="meal-tot"><b>${kc(tot.kcal)} kcal</b><small>${totSub}</small></div>` : ''}
+        </div>
       </div>`;
     })
     .join('');
   return `${readyBanner()}<div class="card avg" id="avgCard">${avgHtml()}</div>
     <div class="food-cols"><span>Tag</span><span>Morgengewicht</span><span>Protein-Ziel erreicht?</span></div>${rows}`;
+}
+
+// ----- Mahlzeiten: per Foto (Claude schätzt Kalorien und Makros) oder von Hand
+
+const MACROS = [['protein', 'Protein'], ['carbs', 'Kohlenhydrate'], ['fat', 'Fett']];
+const AI_TO_SETTINGS = ['nokey', 'auth', 'model'];
+const AI_RETRY = ['offline', 'network', 'timeout', 'limit', 'overload', 'server', 'format'];
+
+// Foto für die Erkennung verkleinern (lange Kante 1280 px, JPEG): reicht zum Erkennen und hält die Kosten klein.
+async function prepareShot(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(url);
+    const c = drawScaled(img, 1280);
+    const blob = await canvasBlob(c, 'image/jpeg', 0.8);
+    return { buf: await blob.arrayBuffer(), w: c.width, h: c.height, thumb: drawScaled(img, 240).toDataURL('image/jpeg', 0.7) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function openAiSettings() {
+  S.view = 'settings';
+  render();
+  const c = $('#aiCard');
+  if (c) c.scrollIntoView();
+}
+
+// Ohne meal: neue Mahlzeit (Foto oder von Hand). Mit meal: bearbeiten oder löschen.
+function openMealSheet(date, meal) {
+  const isNew = !meal;
+  const mf = (v) => (v == null ? '' : fmt(v));
+  const m = isNew
+    ? { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' }
+    : { name: meal.name, kcal: String(meal.kcal), protein: mf(meal.protein), carbs: mf(meal.carbs), fat: mf(meal.fat), note: meal.note || '' };
+  let mode = isNew ? 'pick' : 'form'; // pick | busy | error | form
+  let shot = null;                    // verkleinertes Foto { buf, w, h, thumb }, solange das Sheet offen ist
+  let est = isNew ? null : meal;      // Schätzung: Spanne, Sicherheit, Bestandteile
+  let hint = '';
+  let err = null;
+  let ctrl = null;                    // laufende Auswertung, zum Abbrechen
+  let saving = false;
+
+  const dayLine = `${wdName(date)}, ${dm(date)}${date === today() ? ' · Heute' : ''}`;
+  const hintField = (label) =>
+    `<label class="fl">${label}<input data-in="hint" value="${esc(hint)}" placeholder="z. B. ca. 200 g Reis, mit Öl gebraten" autocomplete="off" maxlength="300"></label>`;
+
+  const show = (md) => {
+    mode = md;
+    if (sheetCtx !== ctx) return;
+    redrawSheet();
+    $('#sheet').scrollTop = 0;
+  };
+
+  const stop = () => {
+    if (ctrl) ctrl.abort();
+    ctrl = null;
+  };
+
+  // Mit file: neues Foto verkleinern und auswerten. Ohne: das vorhandene Foto noch einmal schicken.
+  // Wurde inzwischen abgebrochen oder neu gestartet (ctrl !== my), ändert dieser Lauf nichts mehr.
+  async function analyse(file) {
+    stop();
+    const my = (ctrl = new AbortController());
+    err = null;
+    if (file) shot = est = null;
+    show('busy');
+    try {
+      if (file) {
+        const s = await prepareShot(file).catch(() => null);
+        if (ctrl !== my) return;
+        if (!s) {
+          ctrl = null;
+          toast('Das Bild konnte nicht gelesen werden');
+          return show('pick');
+        }
+        shot = s;
+        show('busy');
+      }
+      const r = await estimateMeal({ key: S.ai.key, model: S.ai.model, image: b64(shot.buf), hint: hint.trim(), signal: my.signal });
+      if (ctrl !== my) return;
+      ctrl = null;
+      est = r;
+      Object.assign(m, { name: r.name, kcal: String(r.kcal), protein: mf(r.protein), carbs: mf(r.carbs), fat: mf(r.fat), note: r.note });
+      show('form');
+    } catch (e) {
+      if (ctrl !== my) return;
+      ctrl = null;
+      err = e;
+      show('error');
+    }
+  }
+
+  const estHtml = () => {
+    const th = shot ? thumbHtml(shot) : !isNew && meal.imageId ? `<span data-act="viewImg">${thumbHtml(meal)}</span>` : '';
+    const rng = est && est.min != null && est.max != null ? `${kc(est.min)}–${kc(est.max)} kcal` : '';
+    const conf = est && est.conf ? `Sicherheit: ${esc(est.conf)}` : '';
+    const items = (est && est.items) || [];
+    if (!th && !rng && !conf && !items.length) return '';
+    return `<div class="est">${th ? `<div class="thumbs">${th}</div>` : ''}
+        <div class="est-t"><small>Schätzung von Claude</small>${rng ? `<b>${rng}</b>` : ''}${conf ? `<span>${conf}</span>` : ''}</div>
+      </div>
+      ${items.length
+        ? `<ul class="items">${items.map((x) => `<li><span>${esc(x.name)}</span><span>${x.g != null ? `${kc(x.g)} g` : ''}</span><span>${x.kcal != null ? `${kc(x.kcal)} kcal` : ''}</span></li>`).join('')}</ul>`
+        : ''}`;
+  };
+
+  const formHtml = () => {
+    const fresh = isNew && shot && est; // gerade geschätzt: Hinweis ergänzen und neu schätzen ist möglich
+    return `<h3>${fresh ? 'Schätzung prüfen' : isNew ? 'Mahlzeit eintragen' : 'Mahlzeit bearbeiten'}</h3>
+      <p class="mut">${dayLine}${fresh ? ' · Werte sind geschätzt, du kannst sie anpassen' : ''}</p>
+      ${estHtml()}
+      <label class="fl">Name<input data-in="mf" data-f="name" value="${esc(m.name)}" placeholder="z. B. Hähnchen mit Reis" autocomplete="off" maxlength="120"></label>
+      <div class="grid2">
+        <label class="fl">Kalorien (kcal)<input data-in="mf" data-f="kcal" inputmode="numeric" autocomplete="off" value="${esc(m.kcal)}"></label>
+        ${MACROS.map(([f, l]) => `<label class="fl">${l} (g)<input data-in="mf" data-f="${f}" inputmode="decimal" autocomplete="off" placeholder="optional" value="${esc(m[f])}"></label>`).join('')}
+      </div>
+      <label class="fl">${est && est.source !== 'manuell' ? 'Notiz · größte Unsicherheit der Schätzung' : 'Notiz (optional)'}<textarea rows="2" data-in="mf" data-f="note" maxlength="500">${esc(m.note)}</textarea></label>
+      ${fresh ? `<div class="fl">Passt etwas nicht? Hinweis ergänzen und neu schätzen
+        <div class="again"><input data-in="hint" value="${esc(hint)}" placeholder="z. B. ca. 200 g Reis" autocomplete="off" maxlength="300" aria-label="Hinweis für eine neue Schätzung"><button class="btn" data-act="retry">Neu schätzen</button></div></div>` : ''}
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="save">Speichern</button>
+        ${isNew ? '' : '<button class="btn big danger" data-act="del">Mahlzeit löschen</button>'}
+        <button class="btn big" data-act="cancel">${fresh ? 'Verwerfen' : 'Abbrechen'}</button>
+      </div>`;
+  };
+
+  const ctx = {
+    html: () => {
+      if (mode === 'form') return formHtml();
+      if (mode === 'busy') {
+        return `<h3>Foto wird ausgewertet</h3>
+          <div class="est">${shot ? `<div class="thumbs">${thumbHtml(shot)}</div>` : ''}
+            <div class="est-t"><b>Claude schätzt die Mahlzeit …</b><span>Das dauert meist einige Sekunden.</span></div><i class="spin"></i>
+          </div>
+          <div class="sheet-btns"><button class="btn big" data-act="stop">Abbrechen</button></div>`;
+      }
+      if (mode === 'error') {
+        return `<h3>Schätzung nicht möglich</h3>
+          <div class="err"><p>${esc(err.message)}</p>${err.detail ? `<p class="mut">${esc(err.detail)}</p>` : ''}</div>
+          <div class="sheet-btns">
+            ${AI_TO_SETTINGS.includes(err.code) ? '<button class="btn primary big" data-act="settings">Einstellungen öffnen</button>' : ''}
+            ${AI_RETRY.includes(err.code) && shot ? '<button class="btn primary big" data-act="retry">Noch einmal versuchen</button>' : ''}
+            ${est && shot ? '<button class="btn big" data-act="form">Zurück zur letzten Schätzung</button>' : ''}
+            <button class="btn big" data-act="pick">Anderes Foto</button>
+            <button class="btn big" data-act="manual">Ohne Foto eintragen</button>
+            <button class="btn big" data-act="cancel">Schließen</button>
+          </div>`;
+      }
+      return `<h3>Mahlzeit hinzufügen</h3>
+        <p class="mut">${dayLine}</p>
+        ${S.ai.key
+          ? `${hintField('Hinweis für die Schätzung (optional)')}
+            <div class="sheet-btns">
+              <label class="btn primary big two"><input type="file" accept="image/*" capture="environment" class="vh" data-in="shot">Foto aufnehmen<small>Claude schätzt Kalorien und Makros</small></label>
+              <label class="btn big"><input type="file" accept="image/*" class="vh" data-in="shot">Vorhandenes Foto wählen</label>`
+          : `<p class="note">Für die Schätzung per Foto fehlt noch dein Claude-API-Schlüssel. Du hinterlegst ihn einmal in den Einstellungen.</p>
+            <div class="sheet-btns">
+              <button class="btn primary big" data-act="settings">Foto-Erkennung einrichten</button>`}
+          <button class="btn big" data-act="manual">Ohne Foto eintragen</button>
+          <button class="btn big" data-act="cancel">Abbrechen</button>
+        </div>`;
+    },
+    acts: {
+      stop: () => { stop(); show('pick'); },
+      retry: () => analyse(),
+      pick: () => show('pick'),
+      form: () => show('form'),
+      manual: () => {
+        // Werte einer verworfenen Schätzung nicht als eigene Eingabe übernehmen
+        if (est) Object.assign(m, { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' });
+        shot = est = null;
+        show('form');
+      },
+      settings: () => { closeSheet(); openAiSettings(); },
+      viewImg: () => viewImage(meal.imageId),
+      save: async () => {
+        const name = m.name.trim().slice(0, 120);
+        const kcal = num(m.kcal);
+        if (!name) return toast('Bitte einen Namen eintragen');
+        if (kcal == null || kcal < 0 || kcal > 20000) return toast('Bitte die Kalorien als Zahl eintragen');
+        const out = { id: isNew ? uid() : meal.id, ts: isNew ? Date.now() : meal.ts, name, kcal: Math.round(kcal) };
+        for (const [f, l] of MACROS) {
+          const raw = m[f].trim();
+          const v = num(raw);
+          if (raw !== '' && (v == null || v < 0 || v > 2000)) return toast(`${l}: bitte Gramm als Zahl eintragen`);
+          out[f] = v == null ? null : Math.round(v * 10) / 10;
+        }
+        if (saving) return; // doppelter Tipp
+        saving = true;
+        out.note = m.note.trim().slice(0, 500);
+        out.source = isNew ? (shot && est ? 'foto' : 'manuell') : meal.source;
+        // Angaben der Schätzung bleiben an der Mahlzeit
+        for (const k of ['imageId', 'thumb', 'min', 'max', 'conf', 'items']) if (est && est[k] != null) out[k] = est[k];
+        const r = dayRec(date);
+        const before = r.meals;
+        try {
+          if (isNew && shot && est) {
+            out.imageId = uid();
+            out.thumb = shot.thumb;
+            await db.put('images', { id: out.imageId, type: 'image/jpeg', w: shot.w, h: shot.h, buf: shot.buf });
+          }
+          r.meals = isNew ? [...before, out] : before.map((x) => (x.id === out.id ? out : x));
+          await saveDay(date);
+        } catch {
+          // z. B. Speicher voll: nichts halb übernehmen, das Sheet bleibt offen
+          r.meals = before;
+          saving = false;
+          return toast('Mahlzeit konnte nicht gespeichert werden');
+        }
+        closeSheet();
+        render();
+        toast('Mahlzeit gespeichert');
+      },
+      del: async (el) => {
+        if (!arm(el)) return;
+        const r = dayRec(date);
+        r.meals = r.meals.filter((x) => x.id !== meal.id);
+        await saveDay(date);
+        if (meal.imageId) await db.del('images', meal.imageId);
+        closeSheet();
+        render();
+      },
+      cancel: () => closeSheet(),
+    },
+    ins: {
+      hint: (el) => { hint = el.value; },
+      mf: (el) => { m[el.dataset.f] = el.value; },
+      shot: (el, type) => {
+        if (type === 'change' && el.files.length) analyse(el.files[0]);
+      },
+    },
+    // Sheet geschlossen: eine laufende Anfrage abbrechen
+    onClose: stop,
+  };
+  openSheet(ctx);
 }
 
 // ----- Check-in
@@ -1234,7 +1536,11 @@ function viewSettings() {
   const units = S.plan.einheiten
     .map((u) => `${esc(u.name)} (${u.tag || '–'}${u.pflicht ? '' : ', optional'}, ${u.uebungen.length} ${u.uebungen.length === 1 ? 'Übung' : 'Übungen'})`)
     .join('<br>');
-  const nImg = S.runs.reduce((a, r) => a + r.images.length, 0) + Object.values(S.days).reduce((a, d) => a + d.images.length, 0);
+  const nImg =
+    S.runs.reduce((a, r) => a + r.images.length, 0) +
+    Object.values(S.days).reduce((a, d) => a + d.images.length + d.meals.filter((m) => m.imageId).length, 0);
+  const key = S.ai.key;
+  const model = AI_MODELS.find((x) => x.id === S.ai.model);
   return `<div class="page-head"><button class="ic" data-act="back" aria-label="Zurück">‹</button><h1>Einstellungen</h1></div>
   <div class="card">
     <h2>Trainingsplan</h2>
@@ -1266,6 +1572,19 @@ function viewSettings() {
 }</pre>
       <p class="mut small">Optional pro Übung: "supersatz": "A" (gleicher Buchstabe = ein Supersatz), "kurzhantel": true, "koerpergewicht": true, "proSeite": true, "alternativen": ["…"], "hinweis": "…". Die ids ok-a, ok-b, uk, ok-c sollten gleich bleiben. Die vollständige Beschreibung steht in der Datei Plan-Format.md.</p>
     </details>
+  </div>
+  <div class="card" id="aiCard">
+    <h2>Foto-Erkennung (Claude)</h2>
+    <p class="mut">Du fotografierst eine Mahlzeit, Claude schätzt Kalorien und Makros. Dafür brauchst du einen eigenen API-Schlüssel aus der Claude Console: platform.claude.com, Bereich „API keys“.</p>
+    ${key
+      ? `<div class="keyrow"><span><small>API-Schlüssel gespeichert</small><b>${esc(`${key.slice(0, 7)}…${key.slice(-4)}`)}</b></span><button class="btn danger" data-act="aiDelKey">Schlüssel löschen</button></div>`
+      : `<label class="fl">API-Schlüssel<input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label>
+        <button class="btn primary big" data-act="aiSaveKey">Schlüssel speichern</button>`}
+    <div class="fl">Modell
+      <div class="seg" role="group" aria-label="Modell für die Foto-Erkennung">${AI_MODELS.map((x) => `<button class="${x.id === S.ai.model ? 'on ja' : ''}" data-act="aiModel" data-v="${x.id}">${x.name}</button>`).join('')}</div>
+    </div>
+    <p class="mut small">${model.name}: ${model.info}.</p>
+    <p class="mut small">Der Schlüssel bleibt nur auf diesem Gerät und steht nicht im Backup. Das Foto und dein Hinweis gehen zur Auswertung direkt an Anthropic. Jede Schätzung kostet einen kleinen Betrag. Er wird vom Guthaben in der Claude Console abgezogen – getrennt von einem Claude-Abo. Lege am besten einen eigenen Schlüssel nur für diese App an.</p>
   </div>
   <div class="card">
     <h2>Datensicherung</h2>
@@ -1362,6 +1681,36 @@ const sImgs = (a) =>
     .filter((im) => im && ID_RE.test(im.id))
     .map((im) => ({ id: im.id, thumb: THUMB_RE.test(im.thumb || '') ? im.thumb : '' }));
 
+const sRange = (v, lo, hi) => (sNum(v) != null && v >= lo && v <= hi ? v : null);
+const sMeals = (a) =>
+  sArr(a)
+    .filter((m) => m && typeof m.id === 'string' && ID_RE.test(m.id) && sRange(m.kcal, 0, 20000) != null)
+    .slice(0, 200)
+    .map((m) => {
+      const out = {
+        id: m.id,
+        ts: sNum(m.ts) || 0,
+        name: sStr(m.name, 120) || 'Mahlzeit',
+        kcal: Math.round(m.kcal),
+        protein: sRange(m.protein, 0, 2000),
+        carbs: sRange(m.carbs, 0, 2000),
+        fat: sRange(m.fat, 0, 2000),
+        note: sStr(m.note, 500),
+        source: m.source === 'foto' ? 'foto' : 'manuell',
+      };
+      if (typeof m.imageId === 'string' && ID_RE.test(m.imageId)) out.imageId = m.imageId;
+      if (THUMB_RE.test(m.thumb || '')) out.thumb = m.thumb;
+      if (sRange(m.min, 0, 20000) != null) out.min = Math.round(m.min);
+      if (sRange(m.max, 0, 20000) != null) out.max = Math.round(m.max);
+      if (['hoch', 'mittel', 'niedrig'].includes(m.conf)) out.conf = m.conf;
+      const items = sArr(m.items)
+        .filter((x) => x && sStr(x.name, 80))
+        .slice(0, 12)
+        .map((x) => ({ name: sStr(x.name, 80), g: sRange(x.g, 0, 5000), kcal: sRange(x.kcal, 0, 20000) }));
+      if (items.length) out.items = items;
+      return out;
+    });
+
 function cleanBackup(data) {
   const np = data.plan ? normalizePlan(data.plan) : null;
   const workouts = sArr(data.workouts)
@@ -1412,6 +1761,7 @@ function cleanBackup(data) {
       protein: ['ja', 'teilweise', 'nein'].includes(d.protein) ? d.protein : null,
       note: sStr(d.note),
       images: sImgs(d.images),
+      meals: sMeals(d.meals),
     }));
   const weeks = sArr(data.weeks)
     .filter((w) => w && DATE_RE.test(w.start))
@@ -1461,6 +1811,8 @@ async function importBackup(file) {
   let ok = true;
   try {
     for (const st of STORES) await db.clear(st);
+    // Schlüssel und Modell der Foto-Erkennung stehen nie im Backup und bleiben auf dem Gerät erhalten
+    await db.kvSet('ai', S.ai);
     if (clean.plan) await db.kvSet('plan', clean.plan);
     await db.putAll('workouts', clean.workouts);
     await db.putAll('runs', clean.runs);
@@ -1684,6 +2036,11 @@ const ACT = {
     await saveDay(el.dataset.date);
     render();
   },
+  addMeal: (el) => openMealSheet(el.dataset.date),
+  editMeal: (el) => {
+    const m = S.days[el.dataset.date]?.meals.find((x) => x.id === el.dataset.id);
+    if (m) openMealSheet(el.dataset.date, m);
+  },
   foodImg: (el) => {
     const { date, id } = el.dataset;
     viewImage(id, async () => {
@@ -1743,6 +2100,28 @@ const ACT = {
     toast('Standardplan aktiv');
   },
   exportBackup: () => exportBackup(),
+  aiSaveKey: async () => {
+    const v = $('#aiKey').value.trim();
+    // Nur druckbare ASCII-Zeichen ohne Leerzeichen – anderes kann nicht in einer Kopfzeile stehen
+    if (!/^[\x21-\x7e]{20,400}$/.test(v)) return toast('Das sieht nicht nach einem API-Schlüssel aus (beginnt mit sk-ant-)');
+    S.ai.key = v;
+    await db.kvSet('ai', S.ai);
+    render();
+    toast('Schlüssel gespeichert – nur auf diesem Gerät');
+  },
+  aiDelKey: async (el) => {
+    if (!arm(el)) return;
+    S.ai.key = '';
+    await db.kvSet('ai', S.ai);
+    render();
+    toast('Schlüssel gelöscht');
+  },
+  aiModel: async (el) => {
+    if (!AI_MODELS.some((x) => x.id === el.dataset.v)) return;
+    S.ai.model = el.dataset.v;
+    await db.kvSet('ai', S.ai);
+    render();
+  },
   reloadApp: async () => {
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
@@ -1879,14 +2258,19 @@ document.addEventListener('visibilitychange', () => {
 // ---------------------------------------------------------------- Start
 
 async function loadData() {
-  const [plan, workouts, runs, days, weeks] = await Promise.all([
-    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'),
+  const [plan, workouts, runs, days, weeks, ai] = await Promise.all([
+    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'), db.kvGet('ai'),
   ]);
   S.plan = (plan && normalizePlan(plan).plan) || normalizePlan(DEFAULT_PLAN).plan;
   S.workouts = workouts;
   S.runs = runs.map((r) => ({ ...r, images: r.images || [] }));
-  S.days = Object.fromEntries(days.map((d) => [d.date, { ...d, images: d.images || [] }]));
+  // Ältere Tages-Einträge haben noch keine Mahlzeiten
+  S.days = Object.fromEntries(days.map((d) => [d.date, { ...d, images: d.images || [], meals: d.meals || [] }]));
   S.weeks = Object.fromEntries(weeks.map((w) => [w.start, w]));
+  S.ai = {
+    key: ai && typeof ai.key === 'string' ? ai.key : '',
+    model: ai && AI_MODELS.some((x) => x.id === ai.model) ? ai.model : AI_DEFAULT_MODEL,
+  };
 }
 
 async function init() {
