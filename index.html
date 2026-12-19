@@ -5,12 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tracker</title>
 <meta name="description" content="Tracking für Gym, Laufen und Ernährung">
-<!-- Sicherheit: nur eigener Code, keine Formulare nach außen. Nur zwei Verbindungen nach außen sind erlaubt:
-     1. Übungsbilder (nur Bilder, nur aus diesem einen GitHub-Verzeichnis, siehe media.js).
-     2. Foto-Erkennung der Mahlzeiten: Anfragen an api.anthropic.com (nur connect-src, siehe food.js). Dorthin gehen
-        das Foto, der Hinweis und der eigene API-Schlüssel – und nur, wenn in den Einstellungen ein Schlüssel hinterlegt ist.
-     Alles andere bleibt gesperrt. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/; connect-src 'self' https://api.anthropic.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<!-- Sicherheit: nur eigener Code, keine Formulare nach außen. Einzige Verbindung nach außen: Übungsbilder
+     (nur Bilder, nur aus diesem einen GitHub-Verzeichnis, siehe media.js). Alles andere bleibt gesperrt. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <!-- Nicht in Suchmaschinen aufnehmen -->
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#0c0e12">

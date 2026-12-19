@@ -6,7 +6,7 @@ import {
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
 import { mediaFor, preloadMedia, MEDIA_CREDIT } from './media.js';
-import { AI_MODELS, AI_DEFAULT_MODEL, estimateMeal } from './food.js';
+import { buildPrompt, claudeUrl, isPrompt, parseAnswer } from './food.js';
 
 const APP_VERSION = '1.5';
 const LS_KEY = 'tt-ui';
@@ -33,7 +33,6 @@ const S = {
   askedFinish: false,
   rest: null,   // { end, total, done }
   share: null,  // vorbereitete Bilder für Teilen/PDF
-  ai: { key: '', model: AI_DEFAULT_MODEL }, // Foto-Erkennung: eigener API-Schlüssel (nur auf dem Gerät) und Modell
   lastKey: '',
 };
 
@@ -155,7 +154,7 @@ async function saveDay(date) {
 }
 
 // Mahlzeit: { id, ts, name, kcal, protein, carbs, fat, note, source: 'foto' | 'manuell' }
-// Bei 'foto' zusätzlich die Schätzung: imageId, thumb, min, max, conf, items [{ name, g, kcal }]
+// 'foto' = Schätzung von Claude aus einem Foto; dann zusätzlich: min, max, conf, items [{ name, g, kcal }]
 
 // "1.850" – ganze Zahl mit Tausenderpunkt
 const kc = (n) => Math.round(n).toLocaleString('de-DE');
@@ -1165,50 +1164,26 @@ function viewFood() {
     <div class="food-cols"><span>Tag</span><span>Morgengewicht</span><span>Protein-Ziel erreicht?</span></div>${rows}`;
 }
 
-// ----- Mahlzeiten: per Foto (Claude schätzt Kalorien und Makros) oder von Hand
+// ----- Mahlzeiten: Schätzung über die Claude-App (Prompt hinüber, Antwort zurück) oder von Hand
 
 const MACROS = [['protein', 'Protein'], ['carbs', 'Kohlenhydrate'], ['fat', 'Fett']];
-const AI_TO_SETTINGS = ['nokey', 'auth', 'model'];
-const AI_RETRY = ['offline', 'network', 'timeout', 'limit', 'overload', 'server', 'format'];
 
-// Foto für die Erkennung verkleinern (lange Kante 1280 px, JPEG): reicht zum Erkennen und hält die Kosten klein.
-async function prepareShot(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await loadImg(url);
-    const c = drawScaled(img, 1280);
-    const blob = await canvasBlob(c, 'image/jpeg', 0.8);
-    return { buf: await blob.arrayBuffer(), w: c.width, h: c.height, thumb: drawScaled(img, 240).toDataURL('image/jpeg', 0.7) };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function openAiSettings() {
-  S.view = 'settings';
-  render();
-  const c = $('#aiCard');
-  if (c) c.scrollIntoView();
-}
-
-// Ohne meal: neue Mahlzeit (Foto oder von Hand). Mit meal: bearbeiten oder löschen.
+// Ohne meal: neue Mahlzeit (über Claude oder von Hand). Mit meal: bearbeiten oder löschen.
 function openMealSheet(date, meal) {
   const isNew = !meal;
   const mf = (v) => (v == null ? '' : fmt(v));
   const m = isNew
     ? { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' }
     : { name: meal.name, kcal: String(meal.kcal), protein: mf(meal.protein), carbs: mf(meal.carbs), fat: mf(meal.fat), note: meal.note || '' };
-  let mode = isNew ? 'pick' : 'form'; // pick | busy | error | form
-  let shot = null;                    // verkleinertes Foto { buf, w, h, thumb }, solange das Sheet offen ist
+  let mode = isNew ? 'pick' : 'form'; // pick | paste | form
   let est = isNew ? null : meal;      // Schätzung: Spanne, Sicherheit, Bestandteile
+  let fresh = false;                  // gerade aus einer eingefügten Antwort übernommen
   let hint = '';
-  let err = null;
-  let ctrl = null;                    // laufende Auswertung, zum Abbrechen
+  let pasted = '';
   let saving = false;
+  const canRead = !!(navigator.clipboard && navigator.clipboard.readText);
 
   const dayLine = `${wdName(date)}, ${dm(date)}${date === today() ? ' · Heute' : ''}`;
-  const hintField = (label) =>
-    `<label class="fl">${label}<input data-in="hint" value="${esc(hint)}" placeholder="z. B. ca. 200 g Reis, mit Öl gebraten" autocomplete="off" maxlength="300"></label>`;
 
   const show = (md) => {
     mode = md;
@@ -1217,52 +1192,29 @@ function openMealSheet(date, meal) {
     $('#sheet').scrollTop = 0;
   };
 
-  const stop = () => {
-    if (ctrl) ctrl.abort();
-    ctrl = null;
+  // Link zu Claude mit vorbereitetem Prompt. Beim Antippen wird die Adresse mit dem aktuellen Hinweis neu gesetzt.
+  const claudeLink = (cls, label, sub) =>
+    `<a class="btn ${cls}" href="${esc(claudeUrl(buildPrompt(hint)))}" target="_blank" rel="noopener" data-act="toClaude">${label}${sub ? `<small>${sub}</small>` : ''}</a>`;
+
+  // Eingefügte Antwort aus dem Chat prüfen und ins Formular übernehmen
+  const take = (text) => {
+    if (!String(text || '').trim()) return toast('Bitte zuerst die Antwort von Claude einfügen');
+    if (isPrompt(text)) return toast('Das ist noch der Prompt. Bitte die Antwort von Claude kopieren.');
+    const r = parseAnswer(text);
+    if (!r) return toast('Die Antwort war nicht lesbar. Bitte den ganzen Code-Block aus Claude kopieren.');
+    if (!r.food) return toast(r.note ? `Kein Essen erkannt: ${r.note}` : 'Claude hat auf dem Foto kein Essen erkannt');
+    est = r;
+    fresh = true;
+    Object.assign(m, { name: r.name, kcal: String(r.kcal), protein: mf(r.protein), carbs: mf(r.carbs), fat: mf(r.fat), note: r.note });
+    show('form');
   };
 
-  // Mit file: neues Foto verkleinern und auswerten. Ohne: das vorhandene Foto noch einmal schicken.
-  // Wurde inzwischen abgebrochen oder neu gestartet (ctrl !== my), ändert dieser Lauf nichts mehr.
-  async function analyse(file) {
-    stop();
-    const my = (ctrl = new AbortController());
-    err = null;
-    if (file) shot = est = null;
-    show('busy');
-    try {
-      if (file) {
-        const s = await prepareShot(file).catch(() => null);
-        if (ctrl !== my) return;
-        if (!s) {
-          ctrl = null;
-          toast('Das Bild konnte nicht gelesen werden');
-          return show('pick');
-        }
-        shot = s;
-        show('busy');
-      }
-      const r = await estimateMeal({ key: S.ai.key, model: S.ai.model, image: b64(shot.buf), hint: hint.trim(), signal: my.signal });
-      if (ctrl !== my) return;
-      ctrl = null;
-      est = r;
-      Object.assign(m, { name: r.name, kcal: String(r.kcal), protein: mf(r.protein), carbs: mf(r.carbs), fat: mf(r.fat), note: r.note });
-      show('form');
-    } catch (e) {
-      if (ctrl !== my) return;
-      ctrl = null;
-      err = e;
-      show('error');
-    }
-  }
-
   const estHtml = () => {
-    const th = shot ? thumbHtml(shot) : !isNew && meal.imageId ? `<span data-act="viewImg">${thumbHtml(meal)}</span>` : '';
     const rng = est && est.min != null && est.max != null ? `${kc(est.min)}–${kc(est.max)} kcal` : '';
     const conf = est && est.conf ? `Sicherheit: ${esc(est.conf)}` : '';
     const items = (est && est.items) || [];
-    if (!th && !rng && !conf && !items.length) return '';
-    return `<div class="est">${th ? `<div class="thumbs">${th}</div>` : ''}
+    if (!rng && !conf && !items.length) return '';
+    return `<div class="est">
         <div class="est-t"><small>Schätzung von Claude</small>${rng ? `<b>${rng}</b>` : ''}${conf ? `<span>${conf}</span>` : ''}</div>
       </div>
       ${items.length
@@ -1270,9 +1222,8 @@ function openMealSheet(date, meal) {
         : ''}`;
   };
 
-  const formHtml = () => {
-    const fresh = isNew && shot && est; // gerade geschätzt: Hinweis ergänzen und neu schätzen ist möglich
-    return `<h3>${fresh ? 'Schätzung prüfen' : isNew ? 'Mahlzeit eintragen' : 'Mahlzeit bearbeiten'}</h3>
+  const formHtml = () =>
+    `<h3>${fresh ? 'Schätzung prüfen' : isNew ? 'Mahlzeit eintragen' : 'Mahlzeit bearbeiten'}</h3>
       <p class="mut">${dayLine}${fresh ? ' · Werte sind geschätzt, du kannst sie anpassen' : ''}</p>
       ${estHtml()}
       <label class="fl">Name<input data-in="mf" data-f="name" value="${esc(m.name)}" placeholder="z. B. Hähnchen mit Reis" autocomplete="off" maxlength="120"></label>
@@ -1281,64 +1232,69 @@ function openMealSheet(date, meal) {
         ${MACROS.map(([f, l]) => `<label class="fl">${l} (g)<input data-in="mf" data-f="${f}" inputmode="decimal" autocomplete="off" placeholder="optional" value="${esc(m[f])}"></label>`).join('')}
       </div>
       <label class="fl">${est && est.source !== 'manuell' ? 'Notiz · größte Unsicherheit der Schätzung' : 'Notiz (optional)'}<textarea rows="2" data-in="mf" data-f="note" maxlength="500">${esc(m.note)}</textarea></label>
-      ${fresh ? `<div class="fl">Passt etwas nicht? Hinweis ergänzen und neu schätzen
-        <div class="again"><input data-in="hint" value="${esc(hint)}" placeholder="z. B. ca. 200 g Reis" autocomplete="off" maxlength="300" aria-label="Hinweis für eine neue Schätzung"><button class="btn" data-act="retry">Neu schätzen</button></div></div>` : ''}
       <div class="sheet-btns">
         <button class="btn primary big" data-act="save">Speichern</button>
+        ${fresh ? '<button class="btn big" data-act="paste">Andere Antwort einfügen</button>' : ''}
         ${isNew ? '' : '<button class="btn big danger" data-act="del">Mahlzeit löschen</button>'}
         <button class="btn big" data-act="cancel">${fresh ? 'Verwerfen' : 'Abbrechen'}</button>
       </div>`;
-  };
 
   const ctx = {
     html: () => {
       if (mode === 'form') return formHtml();
-      if (mode === 'busy') {
-        return `<h3>Foto wird ausgewertet</h3>
-          <div class="est">${shot ? `<div class="thumbs">${thumbHtml(shot)}</div>` : ''}
-            <div class="est-t"><b>Claude schätzt die Mahlzeit …</b><span>Das dauert meist einige Sekunden.</span></div><i class="spin"></i>
-          </div>
-          <div class="sheet-btns"><button class="btn big" data-act="stop">Abbrechen</button></div>`;
-      }
-      if (mode === 'error') {
-        return `<h3>Schätzung nicht möglich</h3>
-          <div class="err"><p>${esc(err.message)}</p>${err.detail ? `<p class="mut">${esc(err.detail)}</p>` : ''}</div>
+      if (mode === 'paste') {
+        return `<h3>Antwort einfügen</h3>
+          <p class="mut">${dayLine} · In Claude die Antwort kopieren (Code-Block) und hier einfügen</p>
+          <label class="fl">Antwort von Claude<textarea rows="5" data-in="paste" placeholder="Antwort hier einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">${esc(pasted)}</textarea></label>
           <div class="sheet-btns">
-            ${AI_TO_SETTINGS.includes(err.code) ? '<button class="btn primary big" data-act="settings">Einstellungen öffnen</button>' : ''}
-            ${AI_RETRY.includes(err.code) && shot ? '<button class="btn primary big" data-act="retry">Noch einmal versuchen</button>' : ''}
-            ${est && shot ? '<button class="btn big" data-act="form">Zurück zur letzten Schätzung</button>' : ''}
-            <button class="btn big" data-act="pick">Anderes Foto</button>
-            <button class="btn big" data-act="manual">Ohne Foto eintragen</button>
-            <button class="btn big" data-act="cancel">Schließen</button>
+            ${canRead ? '<button class="btn primary big" data-act="fromClip">Aus Zwischenablage einfügen</button>' : ''}
+            <button class="btn ${canRead ? '' : 'primary '}big" data-act="take">Übernehmen</button>
+            ${claudeLink('big', 'Claude noch einmal öffnen')}
+            <button class="btn big" data-act="pick">Zurück</button>
           </div>`;
       }
       return `<h3>Mahlzeit hinzufügen</h3>
         <p class="mut">${dayLine}</p>
-        ${S.ai.key
-          ? `${hintField('Hinweis für die Schätzung (optional)')}
-            <div class="sheet-btns">
-              <label class="btn primary big two"><input type="file" accept="image/*" capture="environment" class="vh" data-in="shot">Foto aufnehmen<small>Claude schätzt Kalorien und Makros</small></label>
-              <label class="btn big"><input type="file" accept="image/*" class="vh" data-in="shot">Vorhandenes Foto wählen</label>`
-          : `<p class="note">Für die Schätzung per Foto fehlt noch dein Claude-API-Schlüssel. Du hinterlegst ihn einmal in den Einstellungen.</p>
-            <div class="sheet-btns">
-              <button class="btn primary big" data-act="settings">Foto-Erkennung einrichten</button>`}
+        <label class="fl">Hinweis für die Schätzung (optional)<input data-in="hint" value="${esc(hint)}" placeholder="z. B. ca. 200 g Reis, mit Öl gebraten" autocomplete="off" maxlength="300"></label>
+        <div class="sheet-btns">
+          ${claudeLink('primary big two', 'In Claude schätzen', 'Prompt wird kopiert, Claude öffnet sich')}
+          <button class="btn big" data-act="paste">Antwort von Claude einfügen</button>
           <button class="btn big" data-act="manual">Ohne Foto eintragen</button>
           <button class="btn big" data-act="cancel">Abbrechen</button>
-        </div>`;
+        </div>
+        <p class="mut small">So geht es: In Claude das Foto anhängen und senden, dann die Antwort (Code-Block) kopieren und hier einfügen. Für einen Inkognito-Chat in Claude zuerst das Geist-Symbol antippen und den Prompt aus der Zwischenablage einfügen.</p>`;
     },
     acts: {
-      stop: () => { stop(); show('pick'); },
-      retry: () => analyse(),
+      // Der Link öffnet Claude von selbst; hier kommt der Prompt zusätzlich in die Zwischenablage
+      toClaude: (el) => {
+        const p = buildPrompt(hint);
+        el.href = claudeUrl(p);
+        copyText(p).then((ok) => toast(ok ? 'Prompt kopiert – in Claude das Foto anhängen' : 'Claude wird geöffnet'));
+        // Erst nach dem Öffnen umschalten, sonst verschwindet der Link unter dem Finger
+        if (mode === 'pick') setTimeout(() => show('paste'), 500);
+      },
+      paste: () => show('paste'),
       pick: () => show('pick'),
-      form: () => show('form'),
+      fromClip: async () => {
+        let t = '';
+        try {
+          t = await navigator.clipboard.readText();
+        } catch {
+          return toast('Kein Zugriff auf die Zwischenablage. Bitte von Hand einfügen.');
+        }
+        if (!t.trim()) return toast('Die Zwischenablage ist leer');
+        pasted = t;
+        if (mode === 'paste' && sheetCtx === ctx) redrawSheet();
+        take(t);
+      },
+      take: () => take(pasted),
       manual: () => {
         // Werte einer verworfenen Schätzung nicht als eigene Eingabe übernehmen
         if (est) Object.assign(m, { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' });
-        shot = est = null;
+        est = null;
+        fresh = false;
         show('form');
       },
-      settings: () => { closeSheet(); openAiSettings(); },
-      viewImg: () => viewImage(meal.imageId),
       save: async () => {
         const name = m.name.trim().slice(0, 120);
         const kcal = num(m.kcal);
@@ -1354,17 +1310,12 @@ function openMealSheet(date, meal) {
         if (saving) return; // doppelter Tipp
         saving = true;
         out.note = m.note.trim().slice(0, 500);
-        out.source = isNew ? (shot && est ? 'foto' : 'manuell') : meal.source;
+        out.source = isNew ? (est ? 'foto' : 'manuell') : meal.source;
         // Angaben der Schätzung bleiben an der Mahlzeit
-        for (const k of ['imageId', 'thumb', 'min', 'max', 'conf', 'items']) if (est && est[k] != null) out[k] = est[k];
+        for (const k of ['min', 'max', 'conf', 'items']) if (est && est[k] != null) out[k] = est[k];
         const r = dayRec(date);
         const before = r.meals;
         try {
-          if (isNew && shot && est) {
-            out.imageId = uid();
-            out.thumb = shot.thumb;
-            await db.put('images', { id: out.imageId, type: 'image/jpeg', w: shot.w, h: shot.h, buf: shot.buf });
-          }
           r.meals = isNew ? [...before, out] : before.map((x) => (x.id === out.id ? out : x));
           await saveDay(date);
         } catch {
@@ -1382,7 +1333,6 @@ function openMealSheet(date, meal) {
         const r = dayRec(date);
         r.meals = r.meals.filter((x) => x.id !== meal.id);
         await saveDay(date);
-        if (meal.imageId) await db.del('images', meal.imageId);
         closeSheet();
         render();
       },
@@ -1390,13 +1340,9 @@ function openMealSheet(date, meal) {
     },
     ins: {
       hint: (el) => { hint = el.value; },
+      paste: (el) => { pasted = el.value; },
       mf: (el) => { m[el.dataset.f] = el.value; },
-      shot: (el, type) => {
-        if (type === 'change' && el.files.length) analyse(el.files[0]);
-      },
     },
-    // Sheet geschlossen: eine laufende Anfrage abbrechen
-    onClose: stop,
   };
   openSheet(ctx);
 }
@@ -1538,9 +1484,7 @@ function viewSettings() {
     .join('<br>');
   const nImg =
     S.runs.reduce((a, r) => a + r.images.length, 0) +
-    Object.values(S.days).reduce((a, d) => a + d.images.length + d.meals.filter((m) => m.imageId).length, 0);
-  const key = S.ai.key;
-  const model = AI_MODELS.find((x) => x.id === S.ai.model);
+    Object.values(S.days).reduce((a, d) => a + d.images.length, 0);
   return `<div class="page-head"><button class="ic" data-act="back" aria-label="Zurück">‹</button><h1>Einstellungen</h1></div>
   <div class="card">
     <h2>Trainingsplan</h2>
@@ -1572,19 +1516,6 @@ function viewSettings() {
 }</pre>
       <p class="mut small">Optional pro Übung: "supersatz": "A" (gleicher Buchstabe = ein Supersatz), "kurzhantel": true, "koerpergewicht": true, "proSeite": true, "alternativen": ["…"], "hinweis": "…". Die ids ok-a, ok-b, uk, ok-c sollten gleich bleiben. Die vollständige Beschreibung steht in der Datei Plan-Format.md.</p>
     </details>
-  </div>
-  <div class="card" id="aiCard">
-    <h2>Foto-Erkennung (Claude)</h2>
-    <p class="mut">Du fotografierst eine Mahlzeit, Claude schätzt Kalorien und Makros. Dafür brauchst du einen eigenen API-Schlüssel aus der Claude Console: platform.claude.com, Bereich „API keys“.</p>
-    ${key
-      ? `<div class="keyrow"><span><small>API-Schlüssel gespeichert</small><b>${esc(`${key.slice(0, 7)}…${key.slice(-4)}`)}</b></span><button class="btn danger" data-act="aiDelKey">Schlüssel löschen</button></div>`
-      : `<label class="fl">API-Schlüssel<input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label>
-        <button class="btn primary big" data-act="aiSaveKey">Schlüssel speichern</button>`}
-    <div class="fl">Modell
-      <div class="seg" role="group" aria-label="Modell für die Foto-Erkennung">${AI_MODELS.map((x) => `<button class="${x.id === S.ai.model ? 'on ja' : ''}" data-act="aiModel" data-v="${x.id}">${x.name}</button>`).join('')}</div>
-    </div>
-    <p class="mut small">${model.name}: ${model.info}.</p>
-    <p class="mut small">Der Schlüssel bleibt nur auf diesem Gerät und steht nicht im Backup. Das Foto und dein Hinweis gehen zur Auswertung direkt an Anthropic. Jede Schätzung kostet einen kleinen Betrag. Er wird vom Guthaben in der Claude Console abgezogen – getrennt von einem Claude-Abo. Lege am besten einen eigenen Schlüssel nur für diese App an.</p>
   </div>
   <div class="card">
     <h2>Datensicherung</h2>
@@ -1698,8 +1629,6 @@ const sMeals = (a) =>
         note: sStr(m.note, 500),
         source: m.source === 'foto' ? 'foto' : 'manuell',
       };
-      if (typeof m.imageId === 'string' && ID_RE.test(m.imageId)) out.imageId = m.imageId;
-      if (THUMB_RE.test(m.thumb || '')) out.thumb = m.thumb;
       if (sRange(m.min, 0, 20000) != null) out.min = Math.round(m.min);
       if (sRange(m.max, 0, 20000) != null) out.max = Math.round(m.max);
       if (['hoch', 'mittel', 'niedrig'].includes(m.conf)) out.conf = m.conf;
@@ -1811,8 +1740,6 @@ async function importBackup(file) {
   let ok = true;
   try {
     for (const st of STORES) await db.clear(st);
-    // Schlüssel und Modell der Foto-Erkennung stehen nie im Backup und bleiben auf dem Gerät erhalten
-    await db.kvSet('ai', S.ai);
     if (clean.plan) await db.kvSet('plan', clean.plan);
     await db.putAll('workouts', clean.workouts);
     await db.putAll('runs', clean.runs);
@@ -2100,28 +2027,6 @@ const ACT = {
     toast('Standardplan aktiv');
   },
   exportBackup: () => exportBackup(),
-  aiSaveKey: async () => {
-    const v = $('#aiKey').value.trim();
-    // Nur druckbare ASCII-Zeichen ohne Leerzeichen – anderes kann nicht in einer Kopfzeile stehen
-    if (!/^[\x21-\x7e]{20,400}$/.test(v)) return toast('Das sieht nicht nach einem API-Schlüssel aus (beginnt mit sk-ant-)');
-    S.ai.key = v;
-    await db.kvSet('ai', S.ai);
-    render();
-    toast('Schlüssel gespeichert – nur auf diesem Gerät');
-  },
-  aiDelKey: async (el) => {
-    if (!arm(el)) return;
-    S.ai.key = '';
-    await db.kvSet('ai', S.ai);
-    render();
-    toast('Schlüssel gelöscht');
-  },
-  aiModel: async (el) => {
-    if (!AI_MODELS.some((x) => x.id === el.dataset.v)) return;
-    S.ai.model = el.dataset.v;
-    await db.kvSet('ai', S.ai);
-    render();
-  },
   reloadApp: async () => {
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
@@ -2258,8 +2163,8 @@ document.addEventListener('visibilitychange', () => {
 // ---------------------------------------------------------------- Start
 
 async function loadData() {
-  const [plan, workouts, runs, days, weeks, ai] = await Promise.all([
-    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'), db.kvGet('ai'),
+  const [plan, workouts, runs, days, weeks] = await Promise.all([
+    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'),
   ]);
   S.plan = (plan && normalizePlan(plan).plan) || normalizePlan(DEFAULT_PLAN).plan;
   S.workouts = workouts;
@@ -2267,10 +2172,6 @@ async function loadData() {
   // Ältere Tages-Einträge haben noch keine Mahlzeiten
   S.days = Object.fromEntries(days.map((d) => [d.date, { ...d, images: d.images || [], meals: d.meals || [] }]));
   S.weeks = Object.fromEntries(weeks.map((w) => [w.start, w]));
-  S.ai = {
-    key: ai && typeof ai.key === 'string' ? ai.key : '',
-    model: ai && AI_MODELS.some((x) => x.id === ai.model) ? ai.model : AI_DEFAULT_MODEL,
-  };
 }
 
 async function init() {
