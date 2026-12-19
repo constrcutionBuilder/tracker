@@ -73,8 +73,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   height: calc(var(--top-h) + var(--sat));
   padding: var(--sat) 8px 0;
   display: flex; align-items: center; gap: 2px;
-  background: rgba(12, 14, 18, 0.94);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  /* Deckende Farbe ohne Weichzeichner: iOS übernimmt sie für die Statusleiste und lässt dann
+     seinen eigenen Weichzeichner über der Kopfzeile weg. */
+  background-color: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 .ic { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; font-size: 26px; line-height: 1; color: var(--mut); flex: none; }
@@ -97,8 +98,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   position: fixed; inset: auto 0 0 0; z-index: 20;
   height: calc(var(--tab-h) + var(--sab)); padding-bottom: var(--sab);
   display: flex;
-  background: rgba(12, 14, 18, 0.96);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  background-color: var(--bg);
   border-top: 1px solid var(--line);
 }
 #tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--mut); font-size: 12px; font-weight: 600; }
@@ -169,7 +169,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   position: sticky; top: calc(var(--top-h) + var(--sat)); z-index: 10;
   display: flex; align-items: center; gap: 6px;
   margin: -12px -12px 0; padding: 6px 12px 6px 4px;
-  background: rgba(12, 14, 18, 0.96); border-bottom: 1px solid var(--line);
+  background-color: var(--bg); border-bottom: 1px solid var(--line);
 }
 .wo-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .wo-title b { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

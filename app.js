@@ -6,7 +6,7 @@ import {
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
 
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -1255,8 +1255,32 @@ function viewSettings() {
   <div class="card">
     <h2>App</h2>
     <p class="mut">Version ${APP_VERSION}</p>
+    <p class="mut small">${esc(displayInfo())}</p>
     <button class="btn" data-act="reloadApp">Neu laden und aktualisieren</button>
   </div>`;
+}
+
+// Angaben zur Darstellung auf diesem Gerät. Hilft, Anzeigeprobleme aus der Ferne einzugrenzen.
+function displayInfo() {
+  const probe = document.createElement('div');
+  probe.style.position = 'fixed';
+  probe.style.visibility = 'hidden';
+  probe.style.paddingTop = 'env(safe-area-inset-top, 0px)';
+  probe.style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const top = Math.round(parseFloat(cs.paddingTop) || 0);
+  const bottom = Math.round(parseFloat(cs.paddingBottom) || 0);
+  probe.remove();
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const os = (navigator.userAgent.match(/OS (\d+[_.]\d+)/) || [])[1];
+  return [
+    `Anzeige: ${standalone ? 'Home-Bildschirm-App' : 'Browser'}`,
+    `Fenster ${window.innerWidth}×${window.innerHeight}`,
+    `Bildschirm ${screen.width}×${screen.height}`,
+    `Rand oben ${top}, unten ${bottom}`,
+    os ? `iOS ${os.replace('_', '.')}` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 function b64(buf) {

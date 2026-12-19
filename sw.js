@@ -2,7 +2,7 @@
 // Strategie: sofort aus dem Cache antworten und im Hintergrund die neue Version holen.
 // Eine aktualisierte App erscheint deshalb beim zweiten Öffnen.
 
-const CACHE = 'tracker-v2';
+const CACHE = 'tracker-v3';
 const ASSETS = [
   './',
   'index.html',
