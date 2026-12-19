@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tracker</title>
 <meta name="description" content="Tracking für Gym, Laufen und Ernährung">
-<!-- Sicherheit: nur eigener Code, keine Verbindungen zu fremden Servern, keine Formulare nach außen -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<!-- Sicherheit: nur eigener Code, keine Formulare nach außen. Einzige Verbindung nach außen: Übungsbilder
+     (nur Bilder, nur aus diesem einen GitHub-Verzeichnis, siehe media.js). Alles andere bleibt gesperrt. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <!-- Nicht in Suchmaschinen aufnehmen -->
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#0c0e12">

@@ -5,8 +5,9 @@ import {
 } from './util.js';
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
+import { mediaFor, preloadMedia, MEDIA_CREDIT } from './media.js';
 
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -26,6 +27,7 @@ const S = {
   dayStamp: today(), // um einen Datumswechsel zu bemerken, während die App offen ist
   wo: null,     // geöffnetes Training
   openEx: 0,
+  anim: true,   // Animation der Übung in der geöffneten Karte zeigen
   entry: {},    // Übungsindex -> { weight, reps, rir } (noch nicht eingetragen)
   askedFinish: false,
   rest: null,   // { end, total, done }
@@ -40,6 +42,7 @@ function saveUi() {
       view: S.view,
       woId: S.wo && !S.wo._draft ? S.wo.id : null,
       openEx: S.openEx,
+      anim: S.anim,
       rest: S.rest,
     }));
   } catch {}
@@ -50,6 +53,7 @@ function loadUi() {
   try { u = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch {}
   if (!u) return;
   if (['gym', 'runs', 'food'].includes(u.tab)) S.tab = u.tab;
+  if (u.anim === false) S.anim = false;
   // Ein laufendes Training von heute wird nach einem Neustart der App wieder geöffnet.
   const wo = u.woId && S.workouts.find((w) => w.id === u.woId);
   const recent = wo && wo.startTs && Date.now() - wo.startTs < 6 * 3600e3;
@@ -71,6 +75,9 @@ const setsOf = (wo, i) => wo.sets.filter((s) => s.ex === i);
 const exName = (wo, i) => (wo.swaps && wo.swaps[i]) || wo.unit.uebungen[i].name;
 const plannedTotal = (wo) => wo.unit.uebungen.reduce((a, e) => a + e.saetze, 0);
 const allDone = (wo) => wo.unit.uebungen.every((e, i) => setsOf(wo, i).length >= e.saetze);
+// Alle Übungsnamen einer Einheit, einschließlich der Alternativen und der heute getauschten Übungen
+const unitNames = (unit, swaps) =>
+  unit.uebungen.flatMap((x) => [x.name, ...(x.alternativen || [])]).concat(Object.values(swaps || {}));
 const firstOpenEx = (wo) => {
   const i = wo.unit.uebungen.findIndex((e, k) => setsOf(wo, k).length < e.saetze);
   return i < 0 ? 0 : i;
@@ -587,6 +594,7 @@ function openWorkout(wo) {
   S.view = 'main';
   S.lastKey = '';
   render();
+  preloadMedia(unitNames(wo.unit, wo.swaps));
 }
 
 // ----- Gym: Trainingsansicht
@@ -630,6 +638,7 @@ function viewWorkout() {
     <label>Datum <input type="date" value="${wo.date}" data-in="woDate"></label>
     ${wo._draft ? '' : '<button class="link danger" data-act="deleteWorkout">Training löschen</button>'}
   </div>`;
+  if (U.some((_, k) => mediaFor(exName(wo, k)))) html += `<p class="credit">Übungsbilder: ${esc(MEDIA_CREDIT)}</p>`;
   return html;
 }
 
@@ -669,8 +678,10 @@ function exCard(i) {
   const k = sets.length;
   const open = S.openEx === i;
   const complete = k >= ex.saetze;
+  const media = mediaFor(name);
   const head = `<button class="ex-head" data-act="toggleEx" data-i="${i}">
     <span class="ex-n">${complete ? '✓' : i + 1}</span>
+    ${media ? `<img class="ex-thumb" src="${esc(media.img)}" alt="" width="46" height="46" crossorigin="anonymous" decoding="async">` : ''}
     <span class="ex-name"><b>${esc(name)}</b>${open ? '' : `<small>${esc(k ? fmtSets(sets, ex) : specText(ex))}</small>`}</span>
     <span class="ex-cnt">${k}/${ex.saetze}</span></button>`;
   if (!open) return `<section class="ex ${complete ? 'complete' : ''}" id="ex${i}">${head}</section>`;
@@ -688,9 +699,19 @@ function exCard(i) {
     )
     .join('');
   const wLabel = ex.koerpergewicht ? 'Zusatzgewicht (kg, optional)' : `Gewicht (kg${ex.kurzhantel ? ' pro Hand' : ''})`;
+  // Animation der Ausführung; lässt sich ausblenden, wenn sie beim Eintragen stört
+  const anim = !media
+    ? ''
+    : S.anim
+      ? `<figure class="ex-anim">
+          <img src="${esc(media.gif)}" alt="Ausführung: ${esc(name)}" width="180" height="180" crossorigin="anonymous" decoding="async">
+          <figcaption><span>${esc(MEDIA_CREDIT)}</span><button class="link" data-act="toggleAnim">Ausblenden</button></figcaption>
+        </figure>`
+      : '<button class="link ex-animshow" data-act="toggleAnim">▶ Ausführung zeigen</button>';
 
   return `<section class="ex open ${complete ? 'complete' : ''}" id="ex${i}">${head}
     <div class="ex-body">
+      ${anim}
       <div class="ex-spec"><span>Vorgabe</span>${esc(specText(ex))}</div>
       ${swapped ? `<div class="ex-swapnote">Heute statt: ${esc(ex.name)}</div>` : ''}
       <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
@@ -881,6 +902,7 @@ function openSwap(i) {
     if (!wo._draft) await saveWorkout(wo);
     closeSheet();
     render();
+    preloadMedia([name]);
   };
   openSheet({
     html: () => `<h3>Übung tauschen</h3>
@@ -1256,6 +1278,7 @@ function viewSettings() {
     <h2>App</h2>
     <p class="mut">Version ${APP_VERSION}</p>
     <p class="mut small">${esc(displayInfo())}</p>
+    <p class="mut small">Übungsbilder und Animationen: ${esc(MEDIA_CREDIT)}</p>
     <button class="btn" data-act="reloadApp">Neu laden und aktualisieren</button>
   </div>`;
 }
@@ -1573,6 +1596,10 @@ const ACT = {
     S.openEx = S.openEx === i ? -1 : i;
     render();
   },
+  toggleAnim: () => {
+    S.anim = !S.anim;
+    render();
+  },
   step: (el) => {
     const i = Number(el.dataset.i);
     const d = Number(el.dataset.d);
@@ -1834,6 +1861,15 @@ document.addEventListener('keydown', (e) => {
   } else if (el.tagName === 'INPUT' && el.type !== 'file') el.blur();
 });
 
+// Übungsbild nicht ladbar (z. B. offline und noch nie geladen): ausblenden statt eine Lücke zu zeigen.
+// "error" steigt nicht auf, deshalb in der Capture-Phase abfangen.
+document.addEventListener('error', (e) => {
+  const el = e.target;
+  if (!el || el.tagName !== 'IMG') return;
+  if (el.classList.contains('ex-thumb')) el.hidden = true;
+  else if (el.parentElement && el.parentElement.classList.contains('ex-anim')) el.parentElement.hidden = true;
+}, true);
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') tick();
   // Beim Verlassen der App das aktive Feld abschließen, damit die Eingabe gespeichert wird
@@ -1883,6 +1919,9 @@ async function init() {
     }
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+
+  // Übungsbilder des Plans einmal im Hintergrund holen, damit sie im Gym auch ohne Netz da sind
+  setTimeout(() => preloadMedia(S.plan.einheiten.flatMap((u) => unitNames(u))), 2500);
 }
 
 init();
