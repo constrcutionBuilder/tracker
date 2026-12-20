@@ -25,6 +25,27 @@ Regeln: Alle Zahlen sind ganze Zahlen ohne Einheit und gelten für die gesamte s
 // Wurde statt der Antwort versehentlich der Prompt selbst eingefügt? (Er liegt ja in der Zwischenablage.)
 export const isPrompt = (text) => String(text || '').includes('Antworte nur mit einem einzigen Code-Block');
 
+// Arten von Mahlzeiten in der Reihenfolge des Tages: [Schlüssel, Name, Kurzname für den Umschalter]
+export const MEAL_CATS = [
+  ['fruehstueck', 'Frühstück', 'Frühstück'],
+  ['mittag', 'Mittagessen', 'Mittag'],
+  ['abend', 'Abendessen', 'Abend'],
+  ['snack', 'Snack', 'Snack'],
+];
+
+// Vorschlag nach Uhrzeit: 5–10:30 Frühstück, 11:30–15 Mittagessen, 17:30–22 Abendessen, dazwischen und nachts Snack
+export function catByTime(ts) {
+  const d = new Date(ts);
+  const h = d.getHours() + d.getMinutes() / 60;
+  if (h >= 5 && h < 10.5) return 'fruehstueck';
+  if (h >= 11.5 && h < 15) return 'mittag';
+  if (h >= 17.5 && h < 22) return 'abend';
+  return 'snack';
+}
+
+// Art einer gespeicherten Mahlzeit; ältere Einträge ohne Angabe werden nach ihrer Uhrzeit eingeordnet
+export const mealCat = (m) => (MEAL_CATS.some(([k]) => k === m.cat) ? m.cat : catByTime(m.ts));
+
 // Adresse, die einen neuen Chat mit vorbereitetem Prompt öffnet. Ist die Claude-App installiert,
 // öffnet das Handy sie in der Regel direkt; sonst claude.ai im Browser. Der Prompt enthält keine
 // persönlichen Daten außer dem freiwilligen Hinweis.

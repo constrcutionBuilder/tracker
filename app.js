@@ -6,9 +6,9 @@ import {
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
 import { mediaFor, preloadMedia, MEDIA_CREDIT } from './media.js';
-import { buildPrompt, claudeUrl, isPrompt, parseAnswer } from './food.js';
+import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -153,7 +153,8 @@ async function saveDay(date) {
   if (empty) { delete S.days[date]; await db.del('days', date); } else await db.put('days', r);
 }
 
-// Mahlzeit: { id, ts, name, kcal, protein, carbs, fat, note, source: 'foto' | 'manuell' }
+// Mahlzeit: { id, ts, cat, name, kcal, protein, carbs, fat, note, source: 'foto' | 'manuell' }
+// cat: 'fruehstueck' | 'mittag' | 'abend' | 'snack' (siehe MEAL_CATS in food.js)
 // 'foto' = Schätzung von Claude aus einem Foto; dann zusätzlich: min, max, conf, items [{ name, g, kcal }]
 
 // "1.850" – ganze Zahl mit Tausenderpunkt
@@ -1128,6 +1129,17 @@ function mealRow(m, date) {
     <span class="meal-k">${kc(m.kcal)} kcal</span></button>`;
 }
 
+// Mahlzeiten eines Tages, gruppiert nach Frühstück, Mittagessen, Abendessen, Snack (leere Gruppen entfallen)
+function mealsHtml(meals, date) {
+  return MEAL_CATS.map(([k, name]) => {
+    const g = meals.filter((m) => mealCat(m) === k);
+    if (!g.length) return '';
+    // Zwischensumme nur, wenn sie mehr sagt als die einzelne Zeile
+    const sum = g.length > 1 ? `<small>${kc(g.reduce((a, m) => a + m.kcal, 0))} kcal</small>` : '';
+    return `<div class="meal-cat"><span>${name}</span>${sum}</div>${g.map((m) => mealRow(m, date)).join('')}`;
+  }).join('');
+}
+
 function viewFood() {
   const t = today();
   const rows = weekDays(S.weekStart)
@@ -1152,7 +1164,7 @@ function viewFood() {
           <input class="food-note" placeholder="Notiz" autocomplete="off" value="${esc(r.note || '')}" data-in="foodNote" data-date="${d}" aria-label="Notiz ${WD[i]}">
         </div>
         ${imgs.length ? `<div class="thumbs">${imgs.map((im) => `<span data-act="foodImg" data-date="${d}" data-id="${im.id}">${thumbHtml(im)}</span>`).join('')}</div>` : ''}
-        ${meals.length ? `<div class="meals">${meals.map((m) => mealRow(m, d)).join('')}</div>` : ''}
+        ${meals.length ? `<div class="meals">${mealsHtml(meals, d)}</div>` : ''}
         <div class="meal-bar">
           <button class="btn ghost sm" data-act="addMeal" data-date="${d}" aria-label="Mahlzeit hinzufügen ${WD[i]}">+ Mahlzeit</button>
           ${tot ? `<div class="meal-tot"><b>${kc(tot.kcal)} kcal</b><small>${totSub}</small></div>` : ''}
@@ -1173,8 +1185,8 @@ function openMealSheet(date, meal) {
   const isNew = !meal;
   const mf = (v) => (v == null ? '' : fmt(v));
   const m = isNew
-    ? { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' }
-    : { name: meal.name, kcal: String(meal.kcal), protein: mf(meal.protein), carbs: mf(meal.carbs), fat: mf(meal.fat), note: meal.note || '' };
+    ? { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '', cat: catByTime(Date.now()) }
+    : { name: meal.name, kcal: String(meal.kcal), protein: mf(meal.protein), carbs: mf(meal.carbs), fat: mf(meal.fat), note: meal.note || '', cat: mealCat(meal) };
   let mode = isNew ? 'pick' : 'form'; // pick | paste | form
   let est = isNew ? null : meal;      // Schätzung: Spanne, Sicherheit, Bestandteile
   let fresh = false;                  // gerade aus einer eingefügten Antwort übernommen
@@ -1226,6 +1238,11 @@ function openMealSheet(date, meal) {
     `<h3>${fresh ? 'Schätzung prüfen' : isNew ? 'Mahlzeit eintragen' : 'Mahlzeit bearbeiten'}</h3>
       <p class="mut">${dayLine}${fresh ? ' · Werte sind geschätzt, du kannst sie anpassen' : ''}</p>
       ${estHtml()}
+      <div class="fl">Mahlzeit
+        <div class="seg seg4" role="group" aria-label="Art der Mahlzeit">
+          ${MEAL_CATS.map(([k, , short]) => `<button type="button" class="${m.cat === k ? 'on' : ''}" data-act="cat" data-v="${k}" aria-pressed="${m.cat === k}">${short}</button>`).join('')}
+        </div>
+      </div>
       <label class="fl">Name<input data-in="mf" data-f="name" value="${esc(m.name)}" placeholder="z. B. Hähnchen mit Reis" autocomplete="off" maxlength="120"></label>
       <div class="grid2">
         <label class="fl">Kalorien (kcal)<input data-in="mf" data-f="kcal" inputmode="numeric" autocomplete="off" value="${esc(m.kcal)}"></label>
@@ -1288,9 +1305,17 @@ function openMealSheet(date, meal) {
         take(t);
       },
       take: () => take(pasted),
+      // Art der Mahlzeit umstellen (ohne das Sheet neu zu zeichnen, damit Eingaben und Position bleiben)
+      cat: (el) => {
+        m.cat = el.dataset.v;
+        for (const b of el.parentElement.children) {
+          b.classList.toggle('on', b === el);
+          b.setAttribute('aria-pressed', b === el ? 'true' : 'false');
+        }
+      },
       manual: () => {
         // Werte einer verworfenen Schätzung nicht als eigene Eingabe übernehmen
-        if (est) Object.assign(m, { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' });
+        if (est) Object.assign(m, { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '' }); // die gewählte Art bleibt
         est = null;
         fresh = false;
         show('form');
@@ -1310,6 +1335,7 @@ function openMealSheet(date, meal) {
         if (saving) return; // doppelter Tipp
         saving = true;
         out.note = m.note.trim().slice(0, 500);
+        out.cat = m.cat;
         out.source = isNew ? (est ? 'foto' : 'manuell') : meal.source;
         // Angaben der Schätzung bleiben an der Mahlzeit
         for (const k of ['min', 'max', 'conf', 'items']) if (est && est[k] != null) out[k] = est[k];
@@ -1629,6 +1655,7 @@ const sMeals = (a) =>
         note: sStr(m.note, 500),
         source: m.source === 'foto' ? 'foto' : 'manuell',
       };
+      if (MEAL_CATS.some(([k]) => k === m.cat)) out.cat = m.cat; // sonst wird nach Uhrzeit eingeordnet
       if (sRange(m.min, 0, 20000) != null) out.min = Math.round(m.min);
       if (sRange(m.max, 0, 20000) != null) out.max = Math.round(m.max);
       if (['hoch', 'mittel', 'niedrig'].includes(m.conf)) out.conf = m.conf;

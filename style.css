@@ -295,6 +295,10 @@ a.btn.primary { color: var(--acc-ink); }
 .seg button.on.ja { background: var(--acc); }
 .seg button.on.teilweise { background: var(--warn); }
 .seg button.on.nein { background: var(--bad); }
+/* Umschalter mit vier Möglichkeiten (Art der Mahlzeit) */
+.seg.seg4 { grid-template-columns: repeat(4, 1fr); }
+.seg4 button { height: 46px; font-size: 13.5px; }
+.seg4 button.on { background: var(--acc); }
 .food-bot { display: flex; gap: 8px; }
 .food-note { min-height: 44px; padding: 8px 12px; }
 /* Kalorien-Schnitt neben dem Gewichts-Schnitt */
@@ -306,6 +310,10 @@ a.btn.primary { color: var(--acc-ink); }
 .meals { display: flex; flex-direction: column; gap: 6px; }
 .meal { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 12px; background: var(--s2); }
 .meal:active { background: var(--s3); }
+/* Überschrift je Art (Frühstück, Mittagessen …), rechts die Zwischensumme */
+.meal-cat { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 4px 0; color: var(--mut); font-size: 12px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
+.meal-cat:first-child { padding-top: 0; }
+.meal-cat small { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
 .meal-n { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .meal-n b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meal-n small { color: var(--mut); font-size: 12px; }

@@ -3,7 +3,7 @@
 // Bei jeder neuen App-Version den Namen CACHE erhöhen: Dann lädt die App die neuen Dateien und
 // startet sich einmal selbst neu (siehe app.js), sodass ein Update schon beim ersten Öffnen ankommt.
 
-const CACHE = 'tracker-v6';
+const CACHE = 'tracker-v7';
 // Übungsbilder (siehe media.js): eigener Speicher, der App-Updates überlebt. Die Adressen enthalten
 // eine feste Version, die Dateien ändern sich also nie – einmal geladen, kommen sie immer von hier.
 const MEDIA_CACHE = 'tracker-media-v1';
