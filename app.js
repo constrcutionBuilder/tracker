@@ -8,7 +8,7 @@ import { buildPdf } from './pdf.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -156,6 +156,13 @@ async function saveDay(date) {
 
 // "1.850" – ganze Zahl mit Tausenderpunkt
 const kc = (n) => Math.round(n).toLocaleString('de-DE');
+
+// Kalorien-Eingabe -> Zahl. Steht ein Punkt, Komma oder Leerzeichen vor genau drei Ziffern, ist es ein
+// Tausenderzeichen: "1.200" sind 1200 kcal und nicht 1,2 (die App zeigt Summen selbst so an).
+const kcalNum = (v) => {
+  const t = String(v ?? '').trim();
+  return num(/^\d{1,3}([.,\s\u00a0\u202f]\d{3})+$/.test(t) ? t.replace(/\D/g, '') : t);
+};
 
 // Summen der Mahlzeiten eines Tages (null = keine Mahlzeit erfasst)
 function dayTotals(date) {
@@ -1339,7 +1346,7 @@ function openMealSheet(date, meal) {
       },
       save: async () => {
         const name = m.name.trim().slice(0, 120);
-        const kcal = num(m.kcal);
+        const kcal = kcalNum(m.kcal);
         if (!name) return toast('Bitte einen Namen eintragen');
         if (kcal == null || kcal < 0 || kcal > 20000) return toast('Bitte die Kalorien als Zahl eintragen');
         const out = { id: isNew ? uid() : meal.id, ts: isNew ? Date.now() : meal.ts, name, kcal: Math.round(kcal) };
