@@ -3,11 +3,13 @@
 // Bei jeder neuen App-Version den Namen CACHE erhöhen: Dann lädt die App die neuen Dateien und
 // startet sich einmal selbst neu (siehe app.js), sodass ein Update schon beim ersten Öffnen ankommt.
 
-const CACHE = 'tracker-v7';
-// Übungsbilder (siehe media.js): eigener Speicher, der App-Updates überlebt. Die Adressen enthalten
-// eine feste Version, die Dateien ändern sich also nie – einmal geladen, kommen sie immer von hier.
-const MEDIA_CACHE = 'tracker-media-v1';
-const MEDIA_PREFIX = 'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/';
+const CACHE = 'tracker-v8';
+// Modell der Übungs-Figur (siehe figur.js, ca. 2,8 MB): eigener Speicher, der App-Updates überlebt. Der Dateiname
+// enthält die Version (fig/figur-v1.bin), die Datei ändert sich also nie – einmal geladen, kommt sie immer von hier.
+const FIG_CACHE = 'tracker-fig-v1';
+const isFigModel = (url) => url.origin === self.location.origin && /\/fig\/figur-[^/]+\.bin$/.test(url.pathname);
+// Kennungen der Übungen: zu jeder gibt es ein Vorschaubild fig/thumbs/<Kennung>.webp
+const FIG_IDS = 'bench latpull incline row lateral curl crunch squat hack rdl legpress legcurl calf wheel inclmach fly lat1 revfly face latcable hammer pullup latclose chestpress chestrow press triceps cablecurl kneeraise'.split(' ');
 const ASSETS = [
   './',
   'index.html',
@@ -16,13 +18,19 @@ const ASSETS = [
   'db.js',
   'util.js',
   'plan.js',
-  'media.js',
+  'figur.js',
   'food.js',
   'pdf.js',
   'manifest.json',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'fig/fig-rig.js',
+  'fig/fig-ex.js',
+  'fig/fig-guide.js',
+  'fig/fig-text.js',
+  'fig/fig-gl.js',
+  ...FIG_IDS.map((id) => `fig/thumbs/${id}.webp`),
 ];
 
 self.addEventListener('install', (e) => {
@@ -39,7 +47,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== MEDIA_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== FIG_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -47,10 +55,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
-  if (req.url.startsWith(MEDIA_PREFIX)) {
-    // Übungsbild: aus dem Speicher, sonst einmal aus dem Netz holen und merken
+  const url = new URL(req.url);
+  if (isFigModel(url)) {
+    // Modell der Figur: aus dem Speicher, sonst einmal aus dem Netz holen und merken
     e.respondWith(
-      caches.open(MEDIA_CACHE).then(async (cache) => {
+      caches.open(FIG_CACHE).then(async (cache) => {
         const cached = await cache.match(req.url);
         if (cached) return cached;
         const res = await fetch(req);
@@ -60,7 +69,7 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
-  if (new URL(req.url).origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });

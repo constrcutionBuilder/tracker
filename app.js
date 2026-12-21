@@ -5,10 +5,10 @@ import {
 } from './util.js';
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
-import { mediaFor, preloadMedia, MEDIA_CREDIT } from './media.js';
+import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -28,7 +28,7 @@ const S = {
   dayStamp: today(), // um einen Datumswechsel zu bemerken, während die App offen ist
   wo: null,     // geöffnetes Training
   openEx: 0,
-  anim: true,   // Animation der Übung in der geöffneten Karte zeigen
+  anim: true,   // bewegte Figur der Übung in der geöffneten Karte zeigen
   entry: {},    // Übungsindex -> { weight, reps, rir } (noch nicht eingetragen)
   askedFinish: false,
   rest: null,   // { end, total, done }
@@ -76,9 +76,6 @@ const setsOf = (wo, i) => wo.sets.filter((s) => s.ex === i);
 const exName = (wo, i) => (wo.swaps && wo.swaps[i]) || wo.unit.uebungen[i].name;
 const plannedTotal = (wo) => wo.unit.uebungen.reduce((a, e) => a + e.saetze, 0);
 const allDone = (wo) => wo.unit.uebungen.every((e, i) => setsOf(wo, i).length >= e.saetze);
-// Alle Übungsnamen einer Einheit, einschließlich der Alternativen und der heute getauschten Übungen
-const unitNames = (unit, swaps) =>
-  unit.uebungen.flatMap((x) => [x.name, ...(x.alternativen || [])]).concat(Object.values(swaps || {}));
 const firstOpenEx = (wo) => {
   const i = wo.unit.uebungen.findIndex((e, k) => setsOf(wo, k).length < e.saetze);
   return i < 0 ? 0 : i;
@@ -636,7 +633,6 @@ function openWorkout(wo) {
   S.view = 'main';
   S.lastKey = '';
   render();
-  preloadMedia(unitNames(wo.unit, wo.swaps));
 }
 
 // ----- Gym: Trainingsansicht
@@ -680,7 +676,7 @@ function viewWorkout() {
     <label>Datum <input type="date" value="${wo.date}" data-in="woDate"></label>
     ${wo._draft ? '' : '<button class="link danger" data-act="deleteWorkout">Training löschen</button>'}
   </div>`;
-  if (U.some((_, k) => mediaFor(exName(wo, k)))) html += `<p class="credit">Übungsbilder: ${esc(MEDIA_CREDIT)}</p>`;
+  if (U.some((_, k) => figFor(exName(wo, k)))) html += `<p class="credit">Anatomie-Daten der Figur: ${esc(FIG_CREDIT)}</p>`;
   return html;
 }
 
@@ -720,10 +716,10 @@ function exCard(i) {
   const k = sets.length;
   const open = S.openEx === i;
   const complete = k >= ex.saetze;
-  const media = mediaFor(name);
+  const fig = figFor(name);
   const head = `<button class="ex-head" data-act="toggleEx" data-i="${i}">
     <span class="ex-n">${complete ? '✓' : i + 1}</span>
-    ${media ? `<img class="ex-thumb" src="${esc(media.img)}" alt="" width="46" height="46" crossorigin="anonymous" decoding="async">` : ''}
+    ${fig ? `<img class="ex-thumb" src="${esc(fig.thumb)}" alt="" width="46" height="46" decoding="async">` : ''}
     <span class="ex-name"><b>${esc(name)}</b>${open ? '' : `<small>${esc(k ? fmtSets(sets, ex) : specText(ex))}</small>`}</span>
     <span class="ex-cnt">${k}/${ex.saetze}</span></button>`;
   if (!open) return `<section class="ex ${complete ? 'complete' : ''}" id="ex${i}">${head}</section>`;
@@ -741,15 +737,18 @@ function exCard(i) {
     )
     .join('');
   const wLabel = ex.koerpergewicht ? 'Zusatzgewicht (kg, optional)' : `Gewicht (kg${ex.kurzhantel ? ' pro Hand' : ''})`;
-  // Animation der Ausführung; lässt sich ausblenden, wenn sie beim Eintragen stört
-  const anim = !media
+  // Bewegte Figur der Ausführung (figur.js hängt die Zeichenfläche nach dem Zeichnen in .fig-stage; bis dahin und
+  // ohne 3D steht dort das Vorschaubild). Sie lässt sich ausblenden, wenn sie beim Eintragen stört.
+  const guideBtn = fig ? `<button class="link" data-act="figGuide" data-fig="${esc(fig.id)}" data-i="${i}">Anleitung</button>` : '';
+  const anim = !fig
     ? ''
     : S.anim
       ? `<figure class="ex-anim">
-          <img src="${esc(media.gif)}" alt="Ausführung: ${esc(name)}" width="180" height="180" crossorigin="anonymous" decoding="async">
-          <figcaption><span>${esc(MEDIA_CREDIT)}</span><button class="link" data-act="toggleAnim">Ausblenden</button></figcaption>
+          <div class="fig-stage" data-fig="${esc(fig.id)}"><img class="fig-poster" src="${esc(fig.thumb)}" alt="Ausführung: ${esc(name)}" width="360" height="360" decoding="async"></div>
+          <figcaption><span class="fig-legend"><span><i class="fig-dot prim"></i>Zielmuskel</span><span><i class="fig-dot sec"></i>Hilfsmuskel</span></span>
+            <span class="fig-btns">${guideBtn}<button class="link" data-act="toggleAnim">Ausblenden</button></span></figcaption>
         </figure>`
-      : '<button class="link ex-animshow" data-act="toggleAnim">▶ Ausführung zeigen</button>';
+      : `<div class="ex-animrow"><button class="link" data-act="toggleAnim">▶ Ausführung zeigen</button>${guideBtn}</div>`;
 
   return `<section class="ex open ${complete ? 'complete' : ''}" id="ex${i}">${head}
     <div class="ex-body">
@@ -924,6 +923,25 @@ function openEditSet(id) {
   });
 }
 
+// Muskeln und Kurzanleitung zur Übung (Texte aus fig/fig-text.js und fig/fig-guide.js)
+const GUIDE_PARTS = [['prep', 'Vorbereitung'], ['focus', 'Darauf achten'], ['avoid', 'Auf keinen Fall']];
+async function openGuide(id, name) {
+  let t = null;
+  try { t = await figText(id); } catch {}
+  if (!t) return toast('Anleitung gerade nicht verfügbar');
+  openSheet({
+    html: () => `<h3>${esc(name)}</h3>
+      <div class="fig-musc">
+        <div><i class="fig-dot prim"></i><span><b>Zielmuskel:</b> ${esc(t.primText)}</span></div>
+        <div><i class="fig-dot sec"></i><span><b>Hilfsmuskel:</b> ${esc(t.secText)}</span></div>
+      </div>
+      ${GUIDE_PARTS.map(([k, title]) => `<section class="fig-g ${k}"><h4>${title}</h4><ul>${t.guide[k].map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`).join('')}
+      <p class="mut small">Allgemeine Technik-Hinweise. Bei Schmerzen abbrechen.</p>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { cancel: () => closeSheet() },
+  });
+}
+
 function openSwap(i) {
   const wo = S.wo;
   const ex = wo.unit.uebungen[i];
@@ -944,7 +962,6 @@ function openSwap(i) {
     if (!wo._draft) await saveWorkout(wo);
     closeSheet();
     render();
-    preloadMedia([name]);
   };
   openSheet({
     html: () => `<h3>Übung tauschen</h3>
@@ -1554,7 +1571,7 @@ function viewSettings() {
     <h2>App</h2>
     <p class="mut">Version ${APP_VERSION}</p>
     <p class="mut small">${esc(displayInfo())}</p>
-    <p class="mut small">Übungsbilder und Animationen: ${esc(MEDIA_CREDIT)}</p>
+    <p class="mut small">Anatomie-Daten der Übungs-Figur: ${esc(FIG_CREDIT)}</p>
     <button class="btn" data-act="reloadApp">Neu laden und aktualisieren</button>
   </div>`;
 }
@@ -1797,6 +1814,7 @@ function render() {
   else if (S.tab === 'runs') html = viewRuns();
   else html = viewFood();
   $('#main').innerHTML = html;
+  mountFig(); // bewegte Figur wieder in die offene Übungskarte hängen (oder anhalten, wenn keine offen ist)
 
   // Kopfzeile und Tab-Leiste
   const ws = S.weekStart;
@@ -1906,6 +1924,7 @@ const ACT = {
     S.anim = !S.anim;
     render();
   },
+  figGuide: (el) => openGuide(el.dataset.fig, exName(S.wo, Number(el.dataset.i))),
   step: (el) => {
     const i = Number(el.dataset.i);
     const d = Number(el.dataset.d);
@@ -2172,13 +2191,12 @@ document.addEventListener('keydown', (e) => {
   } else if (el.tagName === 'INPUT' && el.type !== 'file') el.blur();
 });
 
-// Übungsbild nicht ladbar (z. B. offline und noch nie geladen): ausblenden statt eine Lücke zu zeigen.
+// Vorschaubild einer Übung nicht ladbar: ausblenden statt eine Lücke zu zeigen.
 // "error" steigt nicht auf, deshalb in der Capture-Phase abfangen.
 document.addEventListener('error', (e) => {
   const el = e.target;
   if (!el || el.tagName !== 'IMG') return;
-  if (el.classList.contains('ex-thumb')) el.hidden = true;
-  else if (el.parentElement && el.parentElement.classList.contains('ex-anim')) el.parentElement.hidden = true;
+  if (el.classList.contains('ex-thumb') || el.classList.contains('fig-poster')) el.hidden = true;
 }, true);
 
 document.addEventListener('visibilitychange', () => {
@@ -2232,8 +2250,8 @@ async function init() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
-  // Übungsbilder des Plans einmal im Hintergrund holen, damit sie im Gym auch ohne Netz da sind
-  setTimeout(() => preloadMedia(S.plan.einheiten.flatMap((u) => unitNames(u))), 2500);
+  // Modell der Übungs-Figur einmal im Hintergrund holen, damit sie im Gym auch ohne Netz da ist
+  setTimeout(prefetchFig, 2500);
 }
 
 init();

@@ -194,14 +194,34 @@ a.btn.primary { color: var(--acc-ink); }
 .ex-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ex-name b { font-size: 16.5px; line-height: 1.25; }
 .ex-name small { color: var(--mut); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Übungsbilder: Vorschaubild in der Kopfzeile, Animation in der geöffneten Karte (weißer Grund wie die Bilder selbst) */
-.ex-thumb { flex: none; width: 46px; height: 46px; border-radius: 10px; background: #fff; object-fit: contain; display: block; }
-.ex-thumb[hidden], .ex-anim[hidden] { display: none; }
-.ex-anim { margin: 0; background: #fff; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; align-items: center; }
-.ex-anim img { width: 210px; max-width: 100%; height: auto; aspect-ratio: 1; display: block; margin: 6px 0 0; }
-.ex-anim figcaption { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 6px 0 12px; color: #5b6472; font-size: 11.5px; }
-.ex-anim figcaption .link { color: #3d4551; font-size: 13.5px; padding: 8px; }
-.ex-animshow { align-self: flex-start; text-align: left; }
+/* Übungs-Figur: Vorschaubild in der Kopfzeile, bewegte 3D-Figur in der geöffneten Karte (figur.js).
+   Der Grund der Bühne ist die Hintergrundfarbe, mit der die Figur gezeichnet wird. */
+.ex-thumb { flex: none; width: 46px; height: 46px; border-radius: 10px; background: var(--s2); object-fit: cover; display: block; }
+.ex-thumb[hidden], .fig-poster[hidden] { display: none; }
+.ex-anim { margin: 0; background: var(--s2); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+.fig-stage { position: relative; height: clamp(200px, 62vw, 280px); background: #1f242d; }
+.fig-poster { display: block; height: 100%; width: auto; aspect-ratio: 1; margin: 0 auto; }
+.fig-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; -webkit-user-select: none; user-select: none; }
+.fig-canvas.drag { cursor: grabbing; }
+/* Modell wird beim ersten Mal noch geladen: so lange steht das Vorschaubild */
+.fig-stage.fig-loading::after { content: 'Figur lädt …'; position: absolute; right: 10px; top: 8px; font-size: 11.5px; color: var(--mut); }
+.ex-anim figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; padding: 0 4px 0 12px; color: var(--mut); font-size: 12px; }
+.fig-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.fig-legend > span { display: inline-flex; align-items: center; white-space: nowrap; }
+.fig-btns { flex: none; display: flex; }
+.ex-anim figcaption .link { font-size: 13.5px; padding: 8px 7px; }
+.fig-dot { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.fig-dot.prim { background: #adf238; }
+.fig-dot.sec { background: #5cadff; }
+.ex-animrow { display: flex; justify-content: space-between; gap: 10px; }
+.ex-animrow .link { text-align: left; }
+/* Blatt "Anleitung" */
+.fig-musc { display: flex; flex-direction: column; gap: 6px; font-size: 14.5px; }
+.fig-musc > div { display: flex; align-items: baseline; }
+.fig-g h4 { margin: 0 0 4px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--mut); }
+.fig-g.focus h4 { color: var(--acc); }
+.fig-g.avoid h4 { color: var(--bad); }
+.fig-g ul { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
 .credit { color: var(--mut); font-size: 12px; text-align: center; margin: 0; }
 .ex-cnt { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--mut); font-size: 15px; }
 .ex.complete .ex-cnt { color: var(--acc); }
