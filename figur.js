@@ -379,7 +379,7 @@ function makePlayer(F, model) {
 
 /* ---------- Anbindung an die App ---------- */
 
-const findStage = () => document.querySelector('.fig-stage[data-fig]');
+const findStage = () => document.querySelector('#sheet .fig-stage[data-fig]') || document.querySelector('.fig-stage[data-fig]');
 
 // Nach jedem Neuzeichnen der Ansicht aufrufen: hängt die Figur in die offene Übungskarte.
 export function mountFig() {

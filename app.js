@@ -5,10 +5,11 @@ import {
 } from './util.js';
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
+import { GROUPS, LIB, libKey, libFind, stepOf, suggestWeight, warmups } from './lib.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -19,6 +20,7 @@ const S = {
   plan: null,
   workouts: [],
   runs: [],
+  lib: { own: [], notes: {} }, // eigene Übungen [{ name, g, h, kh, bw }] und Notizen { Übungsname: Text }
   days: {},   // Datum -> { date, weight, protein, note, images, meals }
   weeks: {},  // Montag -> { start, schlaf, stress, beschwerden, termine, sent, sentAt }
   tab: 'gym',
@@ -80,6 +82,19 @@ const weekWorkouts = (ws) => S.workouts.filter((w) => inWeek(w.date, ws)).sort(b
 const weekRuns = (ws) => S.runs.filter((r) => inWeek(r.date, ws)).sort(byDate);
 const setsOf = (wo, i) => wo.sets.filter((s) => s.ex === i);
 const exName = (wo, i) => (wo.swaps && wo.swaps[i]) || wo.unit.uebungen[i].name;
+// Vorgabe der Übung i mit den Eigenschaften der Übung name (Kurzhantel, Körpergewicht, je Seite), auch wenn getauscht
+function exNamed(base, name) {
+  if (name === base.name) return base;
+  const l = libFind(name, S.lib.own);
+  const out = { ...base, kurzhantel: l ? !!l.kh : /\bKH\b|Kurzhantel/i.test(name) };
+  delete out.schritt;
+  if (l) {
+    out.koerpergewicht = !!l.bw;
+    out.proSeite = !!l.ps;
+  }
+  return out;
+}
+const exOf = (wo, i) => exNamed(wo.unit.uebungen[i], exName(wo, i));
 const plannedTotal = (wo) => wo.unit.uebungen.reduce((a, e) => a + e.saetze, 0);
 const allDone = (wo) => wo.unit.uebungen.every((e, i) => setsOf(wo, i).length >= e.saetze);
 const firstOpenEx = (wo) => {
@@ -238,7 +253,7 @@ function gymLine(w) {
     for (const nm of [...new Set(sets.map((s) => s.name))]) {
       const ss = sets.filter((s) => s.name === nm);
       const swapped = nm !== ex.name;
-      const ex2 = swapped ? { ...ex, kurzhantel: /\bKH\b|Kurzhantel/i.test(nm) } : ex;
+      const ex2 = exNamed(ex, nm);
       parts.push(`${nm}${swapped ? ` (statt ${ex.name})` : ''} ${fmtSets(ss, ex2, true)}${fmtRir(ss)}`);
     }
   });
@@ -380,6 +395,7 @@ function openSheet(ctx) {
   $('#modal').hidden = false;
   document.body.classList.add('modal-open');
   $('#sheet').scrollTop = 0; // erst jetzt: solange das Blatt verborgen ist, wirkt das nicht
+  mountFig(); // Figur im Blatt (Bibliothek) hat Vorrang vor der offenen Karte
 }
 
 function redrawSheet() {
@@ -395,6 +411,7 @@ function closeSheet(result) {
   sheetCtx = null;
   $('#modal').hidden = true;
   $('#sheet').innerHTML = '';
+  mountFig();
   document.body.classList.remove('modal-open');
   if (c && c.onClose) c.onClose(result);
 }
@@ -678,7 +695,8 @@ function viewGym() {
   const hint = planned ? `Geplant: ${planned.name}` : 'Kein Gym geplant';
   return `${readyBanner()}${strip}
     <div class="sec-head"><h2>${title}</h2><span>${esc(hint)}</span></div>
-    <div class="units">${cards}${orphans}</div>`;
+    <div class="units">${cards}${orphans}</div>
+    <div class="row"><button class="btn" data-act="library">Übungsbibliothek</button><button class="btn" data-act="muscles">Sätze pro Muskel</button></div>`;
 }
 
 // Vorhandenes Training einer Einheit in der angezeigten Woche
@@ -752,7 +770,7 @@ function entryFor(i) {
     const last = lastTime(name, wo);
     let weight = null;
     if (mine.length) weight = mine[mine.length - 1].weight;
-    else if (last) weight = (last.sets[0] || {}).weight ?? null;
+    else if (last) weight = (suggestWeight(exOf(wo, i), last.sets) || {}).w ?? (last.sets[0] || {}).weight ?? null;
     S.entry[i] = { weight: weight == null ? '' : fmt(weight), reps: '', rir: null };
   }
   return S.entry[i];
@@ -774,7 +792,7 @@ const rirButtons = (cur, act, i) =>
 
 function exCard(i) {
   const wo = S.wo;
-  const ex = wo.unit.uebungen[i];
+  const ex = exOf(wo, i);
   const name = exName(wo, i);
   const sets = setsOf(wo, i);
   const k = sets.length;
@@ -790,8 +808,9 @@ function exCard(i) {
 
   const e = entryFor(i);
   const last = lastTime(name, wo);
-  const up = last && last.sets.length >= ex.saetze && last.sets.every((s) => s.reps >= ex.wdhMax);
-  const swapped = name !== ex.name;
+  const swapped = name !== wo.unit.uebungen[i].name;
+  const lib = libFind(name, S.lib.own);
+  const note = S.lib.notes[name];
   const setRows = sets
     .map(
       (s, n) => `<button class="set" data-act="editSet" data-id="${s.id}">
@@ -818,13 +837,17 @@ function exCard(i) {
     <div class="ex-body">
       ${anim}
       <div class="ex-spec"><span>Vorgabe</span>${esc(specText(ex))}</div>
-      ${swapped ? `<div class="ex-swapnote">Heute statt: ${esc(ex.name)}</div>` : ''}
+      ${swapped ? `<div class="ex-swapnote">Heute statt: ${esc(wo.unit.uebungen[i].name)}</div>` : ''}
       <div class="ex-lastrow">
         <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
         ${last || k ? `<button class="link" data-act="history" data-i="${i}">Verlauf</button>` : ''}
       </div>
-      ${exSpark(i)}
-      ${up ? '<div class="ex-up">↑ Gewicht erhöhen – letztes Mal in allen Sätzen das obere Ende geschafft</div>' : ''}
+      ${wo.finished || !last ? '' : adviceHtml(ex, last.sets)}
+      ${note ? `<button class="ex-note" data-act="exNote" data-i="${i}"><span>Notiz</span>${esc(note)}</button>` : ''}
+      <div class="ex-links">
+        ${note ? '' : `<button class="link" data-act="exNote" data-i="${i}">+ Notiz</button>`}
+        ${lib && lib.warm && !k && !wo.finished ? `<button class="link" data-act="warmup" data-i="${i}">Aufwärmsätze</button>` : ''}
+      </div>
       ${ex.hinweis ? `<p class="note">${esc(ex.hinweis)}</p>` : ''}
       ${setRows ? `<div class="sets">${setRows}</div>` : ''}
       <div class="entry">
@@ -839,7 +862,7 @@ function exCard(i) {
         <div class="rir"><button class="rir-q" data-act="rirHelp" data-i="${i}" aria-label="Was bedeutet RIR?"><span>RIR<i>?</i></span><small>optional</small></button>${rirButtons(e.rir, 'rir', i)}</div>
         <button class="btn primary big" data-act="logSet" data-i="${i}">${k < ex.saetze ? `Satz ${k + 1} eintragen` : 'Zusatzsatz eintragen'}</button>
       </div>
-      <button class="link" data-act="swap" data-i="${i}">⇄ Übung tauschen (nur heute)</button>
+      <button class="link" data-act="swap" data-i="${i}">⇄ Übung tauschen</button>
     </div></section>`;
 }
 
@@ -865,7 +888,7 @@ function nextAfter(wo, i) {
 
 async function logSet(i) {
   const wo = S.wo;
-  const ex = wo.unit.uebungen[i];
+  const ex = exOf(wo, i);
   const e = entryFor(i);
   const reps = num(e.reps);
   const weight = num(e.weight);
@@ -972,7 +995,7 @@ function openEditSet(id) {
         const weight = num(wRaw);
         if (reps == null || reps < 0 || !Number.isInteger(reps)) return toast('Bitte Wiederholungen eintragen');
         if (wRaw !== '' && weight == null) return toast('Gewicht ist keine Zahl');
-        if (weight == null && !wo.unit.uebungen[s.ex].koerpergewicht) return toast('Bitte Gewicht eintragen');
+        if (weight == null && !exNamed(wo.unit.uebungen[s.ex], s.name).koerpergewicht) return toast('Bitte Gewicht eintragen');
         s.weight = weight;
         s.reps = reps;
         s.rir = rir;
@@ -1121,12 +1144,6 @@ function sparkBody(q, title) {
     ${histChart(title, q.dates, q.vals, { unit: kg ? ' kg' : '', minStep: q.minStep || 1, mult: kg ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10], a11y: `${title}: ${q.vals.map((x, k) => `${dmy(q.dates[k])} ${fmt(x)}`).slice(-HIST_MAX).join(', ')}` })}`;
 }
 
-// Diagramm direkt in der offenen Übungskarte; antippen öffnet den ganzen Verlauf
-function exSpark(i) {
-  const q = exSeries(i);
-  return q.vals.length ? `<button class="spark-b" data-act="history" data-i="${i}">${sparkBody(q, q.label)}</button>` : '';
-}
-
 // Alle Übungen des offenen Trainings auf einen Blick
 function openUnitHist() {
   const wo = S.wo;
@@ -1184,7 +1201,7 @@ function openHistory(i) {
   const wo = S.wo;
   const base = wo.unit.uebungen[i];
   const name = exName(wo, i);
-  const ex = name !== base.name ? { ...base, kurzhantel: /\bKH\b|Kurzhantel/i.test(name) } : base;
+  const ex = exNamed(base, name);
   const all = historyOf(name);
   const rows = all.slice(-HIST_MAX);
   const n = rows.length;
@@ -1291,6 +1308,8 @@ function openRirHelp(i) {
 
 // Muskeln und Kurzanleitung zur Übung (Texte aus fig/fig-text.js und fig/fig-guide.js)
 const GUIDE_PARTS = [['prep', 'Vorbereitung'], ['focus', 'Darauf achten'], ['avoid', 'Auf keinen Fall']];
+const guideHtml = (t) => `${GUIDE_PARTS.map(([k, title]) => `<section class="fig-g ${k}"><h4>${title}</h4><ul>${t.guide[k].map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`).join('')}
+      <p class="mut small">Allgemeine Technik-Hinweise. Bei Schmerzen abbrechen.</p>`;
 async function openGuide(id, name) {
   let t = null;
   try { t = await figText(id); } catch {}
@@ -1301,53 +1320,281 @@ async function openGuide(id, name) {
         <div><i class="fig-dot prim"></i><span><b>Zielmuskel:</b> ${esc(t.primText)}</span></div>
         <div><i class="fig-dot sec"></i><span><b>Hilfsmuskel:</b> ${esc(t.secText)}</span></div>
       </div>
-      ${GUIDE_PARTS.map(([k, title]) => `<section class="fig-g ${k}"><h4>${title}</h4><ul>${t.guide[k].map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`).join('')}
-      <p class="mut small">Allgemeine Technik-Hinweise. Bei Schmerzen abbrechen.</p>
+      ${guideHtml(t)}
       <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
     acts: { cancel: () => closeSheet() },
   });
+}
+
+// ---------------------------------------------------------------- Gewichtsvorschlag, Notiz, Aufwärmen
+
+function adviceHtml(ex, sets) {
+  const a = suggestWeight(ex, sets);
+  if (!a) {
+    const top = sets.length >= ex.saetze && sets.every((x) => x.reps >= ex.wdhMax);
+    return top ? '<div class="ex-up">Letztes Mal überall das obere Ende geschafft: jetzt mehr Wiederholungen oder Zusatzgewicht</div>' : '';
+  }
+  const why = {
+    up: `letztes Mal in allen Sätzen ${ex.wdhMax} Wdh. geschafft`,
+    hold: `steigern, bis alle Sätze ${ex.wdhMax} Wdh. haben`,
+    down: `letztes Mal in allen Sätzen unter ${ex.wdhMin} Wdh.`,
+  }[a.why];
+  return `<div class="ex-up ${a.why}"><b>Heute ${esc(fmtW(a.w, ex, true))}</b><span>${why}</span></div>`;
+}
+
+const saveLib = () => db.kvSet('lib', S.lib);
+
+function openNote(i) {
+  const name = exName(S.wo, i);
+  openSheet({
+    html: () => `<h3>Notiz</h3><p class="mut">${esc(name)} · steht bei jedem Training mit dieser Übung wieder da</p>
+      <label class="fl">Notiz<textarea id="exNoteIn" rows="3" maxlength="300" placeholder="z. B. Sitz auf Stufe 4">${esc(S.lib.notes[name] || '')}</textarea></label>
+      <div class="sheet-btns"><button class="btn primary big" data-act="save">Speichern</button><button class="btn big" data-act="cancel">Abbrechen</button></div>`,
+    acts: {
+      save: async () => {
+        const v = $('#exNoteIn').value.trim();
+        if (v) S.lib.notes[name] = v;
+        else delete S.lib.notes[name];
+        await saveLib();
+        closeSheet();
+        render();
+      },
+      cancel: () => closeSheet(),
+    },
+  });
+}
+
+function openWarmup(i) {
+  const name = exName(S.wo, i);
+  const ex = exOf(S.wo, i);
+  const w = num(entryFor(i).weight);
+  if (w == null || w <= 0) return toast('Erst das Arbeitsgewicht eintragen');
+  const rows = warmups(ex, libFind(name, S.lib.own), w);
+  openSheet({
+    html: () => `<h3>Aufwärmsätze</h3><p class="mut">${esc(name)} · Arbeitsgewicht ${esc(fmtW(w, ex, true))}</p>
+      ${rows.length
+        ? `<div class="warm">${rows.map((r, k) => `<div><span>${k + 1}</span><b>${esc(fmtW(r.w, ex, true))} × ${r.reps}</b><small>${r.bar ? 'leere Stange' : `${Math.round((r.w / w) * 100)} %`}</small></div>`).join('')}</div>`
+        : '<p>Bei diesem Gewicht reicht ein leichter Satz zum Reinkommen.</p>'}
+      <p class="mut small">Vorschlag zur Orientierung. Kurz pausieren, nie bis ans Limit gehen. Aufwärmsätze trägst du nicht ein, sie zählen nicht als Arbeitssätze.</p>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { cancel: () => closeSheet() },
+  });
+}
+
+// ---------------------------------------------------------------- Übungsbibliothek
+
+const libAll = () => LIB.concat(S.lib.own);
+
+function libRow(x, act) {
+  const f = figFor(x.name);
+  return `<button class="lib-b" data-act="${act}" data-n="${esc(x.name)}" data-g="${esc(x.g)}" data-q="${esc(libKey(`${x.name} ${x.g}`))}">
+    ${f ? `<img class="ex-thumb" src="${esc(f.thumb)}" alt="" width="46" height="46" loading="lazy" decoding="async">` : '<span class="ex-thumb lib-no" aria-hidden="true">–</span>'}
+    <span class="lib-n"><b>${esc(x.name)}</b><small>${esc(x.g)}${S.lib.own.includes(x) ? ' · eigene' : ''}</small></span></button>`;
+}
+
+// pick: null (nur ansehen) oder { i, perm } – dann wählt „Diese Übung nehmen" die Übung für die Karte i
+function openLibrary(pick) {
+  let g = pick ? (libFind(exName(S.wo, pick.i), S.lib.own) || {}).g || '' : '';
+  let q = '';
+  const filter = () => {
+    let n = 0;
+    document.querySelectorAll('#sheet .lib-b').forEach((b) => {
+      b.hidden = !!((g && b.dataset.g !== g) || (q && !b.dataset.q.includes(q)));
+      if (!b.hidden) n++;
+    });
+    $('#libNone').hidden = n > 0;
+    document.querySelectorAll('#sheet .chip').forEach((c) => c.classList.toggle('on', c.dataset.g === g));
+  };
+  openSheet({
+    html: () => `<h3>Übungsbibliothek</h3><p class="mut">${libAll().length} Übungen, ${libAll().filter((x) => figFor(x.name)).length} davon mit 3D-Figur und Anleitung</p>
+      <input id="libQ" type="search" placeholder="Suchen" autocomplete="off" data-in="q" aria-label="Übung suchen">
+      <div class="chips">${['', ...GROUPS].map((x) => `<button class="chip" data-act="grp" data-g="${x}">${x || 'Alle'}</button>`).join('')}</div>
+      <div class="lib-list">${libAll().slice().sort((a, b) => GROUPS.indexOf(a.g) - GROUPS.indexOf(b.g)).map((x) => libRow(x, 'item')).join('')}</div>
+      <p class="mut" id="libNone" hidden>Nichts gefunden.</p>
+      <div class="sheet-btns"><button class="btn big" data-act="add">+ Eigene Übung</button><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: {
+      grp: (el) => { g = el.dataset.g; filter(); },
+      item: (el) => openLibItem(el.dataset.n, pick),
+      add: () => openOwn($('#libQ').value.trim(), g, () => openLibrary(pick)),
+      cancel: () => closeSheet(),
+    },
+    ins: { q: (el) => { q = libKey(el.value); filter(); } },
+  });
+  filter();
+}
+
+async function openLibItem(name, pick) {
+  const x = libFind(name, S.lib.own);
+  const f = figFor(name);
+  let t = null;
+  if (f) try { t = await figText(f.id); } catch {}
+  const own = S.lib.own.includes(x);
+  openSheet({
+    html: () => `<h3>${esc(name)}</h3>
+      ${f ? `<div class="ex-anim"><div class="fig-stage" data-fig="${esc(f.id)}"><img class="fig-poster" src="${esc(f.thumb)}" alt="Ausführung: ${esc(name)}" width="360" height="360"></div></div>` : ''}
+      <div class="fig-musc"><div><i class="fig-dot prim"></i><span><b>Zielmuskel:</b> ${esc(t ? t.primText : x.g)}</span></div>
+      ${t || x.h.length ? `<div><i class="fig-dot sec"></i><span><b>Hilfsmuskel:</b> ${esc(t ? t.secText : x.h.join(', '))}</span></div>` : ''}</div>
+      ${t ? guideHtml(t) : '<p class="mut">Für diese Übung gibt es noch keine Figur und keine Anleitung.</p>'}
+      ${S.lib.notes[name] ? `<p><b>Notiz:</b> ${esc(S.lib.notes[name])}</p>` : ''}
+      <div class="sheet-btns">${pick ? '<button class="btn primary big" data-act="take">Diese Übung nehmen</button>' : ''}
+        ${own ? '<button class="btn big" data-act="edit">Bearbeiten</button><button class="link danger" data-act="del">Aus der Sammlung löschen</button>' : ''}
+        <button class="btn big" data-act="back">Zurück</button></div>`,
+    acts: {
+      take: () => applySwap(pick.i, name, pick.perm),
+      edit: () => openOwn(name, x.g, () => openLibrary(pick), x),
+      del: async () => {
+        S.lib.own = S.lib.own.filter((y) => y !== x);
+        await saveLib();
+        toast('Gelöscht. Eingetragene Trainings bleiben erhalten.');
+        openLibrary(pick);
+      },
+      back: () => openLibrary(pick),
+    },
+  });
+}
+
+// Eigene Übung anlegen oder (old) ändern; danach done()
+function openOwn(name, g, done, old) {
+  openSheet({
+    html: () => `<h3>${old ? 'Übung bearbeiten' : 'Eigene Übung'}</h3>
+      <label class="fl">Name<input id="ownN" maxlength="80" autocomplete="off" value="${esc(name || '')}" ${old ? 'disabled' : ''}></label>
+      <label class="fl">Zielmuskel<select id="ownG"><option value="">Bitte wählen</option>${GROUPS.map((x) => `<option ${x === g ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="fl">Gewicht<select id="ownW">${[['', 'Maschine, Kabel oder Langhantel'], ['kh', 'Kurzhanteln (Gewicht je Hand)'], ['bw', 'Körpergewicht']].map(([v, l]) => `<option value="${v}" ${old && ((v === 'kh' && old.kh) || (v === 'bw' && old.bw)) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="sheet-btns"><button class="btn primary big" data-act="save">Speichern</button><button class="btn big" data-act="cancel">Abbrechen</button></div>`,
+    acts: {
+      save: async () => {
+        const n = old ? old.name : $('#ownN').value.trim();
+        const gg = $('#ownG').value;
+        const w = $('#ownW').value;
+        if (!n) return toast('Bitte einen Namen eingeben');
+        if (!gg) return toast('Bitte den Zielmuskel wählen');
+        if (!old && libFind(n, S.lib.own)) return toast('Diese Übung gibt es schon');
+        const rec = { name: n, g: gg, h: old ? old.h : [], kh: w === 'kh', bw: w === 'bw' };
+        S.lib.own = S.lib.own.filter((y) => y !== old).concat(rec);
+        await saveLib();
+        render();
+        done(n);
+      },
+      cancel: () => closeSheet(),
+    },
+  });
+}
+
+// ---------------------------------------------------------------- Übung tauschen
+
+// Platz der Übung i im aktuellen Plan (null, wenn der Plan inzwischen anders aussieht)
+function planSlot(i) {
+  const wo = S.wo;
+  const u = S.plan.einheiten.find((x) => x.id === wo.unitId);
+  if (!u) return null;
+  const same = (x) => x && (x.name === wo.unit.uebungen[i].name || x.name === exName(wo, i));
+  const j = same(u.uebungen[i]) ? i : u.uebungen.findIndex(same);
+  return j < 0 ? null : { u, j };
+}
+
+async function applySwap(i, name, perm) {
+  const wo = S.wo;
+  const ex = wo.unit.uebungen[i];
+  if (perm) {
+    const p = planSlot(i);
+    if (!p) return toast('Diese Übung steht nicht mehr im Plan');
+    const old = p.u.uebungen[p.j];
+    if (old.name !== name) {
+      const n = { ...exNamed(old, name), name };
+      for (const f of ['kurzhantel', 'koerpergewicht', 'proSeite']) if (!n[f]) delete n[f];
+      delete n.hinweis; // galt der bisherigen Übung
+      n.alternativen = [...new Set([old.name, ...(old.alternativen || [])])].filter((x) => x !== name);
+      p.u.uebungen[p.j] = n;
+      await db.kvSet('plan', S.plan);
+    }
+  }
+  wo.swaps = wo.swaps || {};
+  if (name === ex.name) delete wo.swaps[i];
+  else wo.swaps[i] = name;
+  delete S.entry[i];
+  if (!wo._draft) await saveWorkout(wo);
+  closeSheet();
+  render();
+  toast(perm ? `${name} steht jetzt im Plan` : `Heute: ${name}`);
 }
 
 function openSwap(i) {
   const wo = S.wo;
   const ex = wo.unit.uebungen[i];
   const cur = exName(wo, i);
-  const opts = [...new Set([ex.name, ...(ex.alternativen || [])])].filter((x) => x !== cur);
-  const known = [
-    ...new Set(
-      S.workouts
-        .flatMap((w) => w.sets.map((s) => s.name))
-        .concat(S.plan.einheiten.flatMap((u) => u.uebungen.flatMap((x) => [x.name, ...(x.alternativen || [])]))),
-    ),
-  ].sort((a, b) => a.localeCompare(b, 'de'));
-  const apply = async (name) => {
-    wo.swaps = wo.swaps || {};
-    if (name === ex.name) delete wo.swaps[i];
-    else wo.swaps[i] = name;
-    delete S.entry[i];
-    if (!wo._draft) await saveWorkout(wo);
-    closeSheet();
-    render();
-  };
+  const canPerm = !!planSlot(i);
+  let perm = false;
+  const l = libFind(ex.name, S.lib.own) || libFind(cur, S.lib.own);
+  const inUnit = new Set(wo.unit.uebungen.map((_, k) => exName(wo, k)));
+  const first = [...new Set([ex.name, ...(ex.alternativen || [])])].filter((x) => x !== cur);
+  // gleicher Zielmuskel; Übungen mit Figur zuerst, schon im Training enthaltene nicht
+  const more = l
+    ? libAll().filter((x) => x.g === l.g && x.name !== cur && !first.includes(x.name) && !inUnit.has(x.name))
+        .sort((a, b) => (figFor(b.name) ? 1 : 0) - (figFor(a.name) ? 1 : 0)).slice(0, 6)
+    : [];
+  const row = (n) => libRow(libFind(n, S.lib.own) || { name: n, g: n === ex.name ? 'laut Plan' : 'Alternative', h: [] }, 'pick');
   openSheet({
     html: () => `<h3>Übung tauschen</h3>
-      <p class="mut">Gilt nur für dieses Training. Sätze, Wiederholungen und Pause bleiben wie geplant.<br>Aktuell: <b>${esc(cur)}</b></p>
-      ${opts.map((x) => `<button class="btn big" data-act="pick" data-n="${esc(x)}">${esc(x)}${x === ex.name ? ' (laut Plan)' : ''}</button>`).join('')}
-      <label class="fl">Andere Übung<input id="swIn" list="swList" placeholder="Name der Übung" autocomplete="off"></label>
-      <datalist id="swList">${known.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <p class="mut">Aktuell: <b>${esc(cur)}</b>. Sätze, Wiederholungen und Pause bleiben wie geplant.</p>
+      ${canPerm ? `<div class="seg seg2" role="group" aria-label="Wie lange tauschen"><button class="${perm ? '' : 'on ja'}" data-act="perm" data-v="">Nur heute</button><button class="${perm ? 'on ja' : ''}" data-act="perm" data-v="1">Dauerhaft im Plan</button></div>` : ''}
+      ${first.length ? `<div class="recent-h">Laut Plan</div><div class="lib-list">${first.map(row).join('')}</div>` : ''}
+      ${more.length ? `<div class="recent-h">Gleicher Zielmuskel: ${esc(l.g)}</div><div class="lib-list">${more.map((x) => libRow(x, 'pick')).join('')}</div>` : ''}
       <div class="sheet-btns">
-        <button class="btn primary big" data-act="use">Übernehmen</button>
+        <button class="btn big" data-act="all">Alle Übungen ansehen</button>
+        <button class="btn big" data-act="own">+ Eigene Übung</button>
         <button class="btn big" data-act="cancel">Abbrechen</button>
       </div>`,
     acts: {
-      pick: (el) => apply(el.dataset.n),
-      use: () => {
-        const v = $('#swIn').value.trim();
-        if (!v) return toast('Bitte einen Namen eingeben');
-        apply(v);
-      },
+      perm: (el) => { perm = !!el.dataset.v; redrawSheet(); },
+      pick: (el) => applySwap(i, el.dataset.n, perm),
+      all: () => openLibrary({ i, perm }),
+      own: () => openOwn('', l ? l.g : '', (n) => applySwap(i, n, perm)),
       cancel: () => closeSheet(),
     },
+  });
+}
+
+// ---------------------------------------------------------------- Sätze pro Muskelgruppe und Woche
+
+// Zielmuskel zählt 1 Satz, Hilfsmuskel einen halben
+function addSets(sum, l, n) {
+  sum[l.g] = (sum[l.g] || 0) + n;
+  for (const h of l.h || []) sum[h] = (sum[h] || 0) + n / 2;
+}
+
+function openMuscles() {
+  const wos = weekWorkouts(S.weekStart);
+  const done = {};
+  const plan = {};
+  const unknown = {};
+  for (const w of wos) for (const x of w.sets) {
+    const l = libFind(x.name, S.lib.own);
+    if (l) addSets(done, l, 1);
+    else unknown[x.name] = (unknown[x.name] || 0) + 1;
+  }
+  for (const u of S.plan.einheiten) for (const x of u.uebungen) {
+    const l = libFind(x.name, S.lib.own);
+    if (l) addSets(plan, l, x.saetze);
+  }
+  const max = Math.max(10, ...GROUPS.map((g) => Math.max(done[g] || 0, plan[g] || 0)));
+  const pc = (v) => Math.round((v / max) * 1000) / 10;
+  const opt = S.plan.einheiten.filter((u) => !u.pflicht).map((u) => u.name);
+  const names = Object.keys(unknown);
+  openSheet({
+    html: () => `<h3>Sätze pro Muskelgruppe</h3>
+      <p class="mut">Woche ${dm(S.weekStart)}–${dm(addDays(S.weekStart, 6))} · erledigt / geplant</p>
+      <div class="mus">${GROUPS.map((g) => {
+        const d = done[g] || 0;
+        const p = plan[g] || 0;
+        return `<div class="mus-r"><span>${g}</span><b>${fmt(d)}<small> / ${fmt(p)}</small></b>
+          <svg class="mus-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="p" width="${pc(p)}" height="10"/><rect class="d" width="${pc(d)}" height="10"/></svg>
+          ${p < 10 ? '<small class="mus-low">unter 10 geplant</small>' : ''}</div>`;
+      }).join('')}</div>
+      <div class="mus-leg"><span><i class="d"></i>erledigt</span><span><i class="p"></i>geplant</span></div>
+      ${names.length ? `<div class="recent-h">Noch keinem Muskel zugeordnet</div>${names.map((n) => `<button class="lib-b" data-act="assign" data-n="${esc(n)}"><span class="lib-n"><b>${esc(n)}</b><small>${unknown[n]} ${unknown[n] === 1 ? 'Satz' : 'Sätze'} · antippen zum Zuordnen</small></span></button>`).join('')}` : ''}
+      <p class="mut small">Der Zielmuskel zählt je Satz 1, ein Hilfsmuskel ½. Etwa 10 Sätze pro Muskel und Woche sind eine grobe Orientierung für Muskelaufbau, kein Muss.${opt.length ? ` Geplant enthält auch das optionale Training (${esc(opt.join(', '))}).` : ''}</p>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { assign: (el) => openOwn(el.dataset.n, '', openMuscles), cancel: () => closeSheet() },
   });
 }
 
@@ -2043,6 +2290,7 @@ async function exportBackup() {
     format: 1,
     exportedAt: new Date().toISOString(),
     plan: S.plan,
+    lib: S.lib,
     workouts: S.workouts,
     runs: S.runs,
     days: Object.values(S.days),
@@ -2196,7 +2444,7 @@ function cleanBackup(data) {
       h: sInt(im.h, 0, 20000) || 0,
       buf: unb64(im.data),
     }));
-  return { plan: np && np.plan, workouts, runs, days, weeks, images };
+  return { plan: np && np.plan, lib: cleanLib(data.lib), workouts, runs, days, weeks, images };
 }
 
 async function importBackup(file) {
@@ -2225,6 +2473,7 @@ async function importBackup(file) {
   try {
     for (const st of STORES) await db.clear(st);
     if (clean.plan) await db.kvSet('plan', clean.plan);
+    await db.kvSet('lib', clean.lib);
     await db.putAll('workouts', clean.workouts);
     await db.putAll('runs', clean.runs);
     await db.putAll('days', clean.days);
@@ -2368,16 +2617,20 @@ const ACT = {
   figGuide: (el) => openGuide(el.dataset.fig, exName(S.wo, Number(el.dataset.i))),
   history: (el) => openHistory(Number(el.dataset.i)),
   unitHist: () => openUnitHist(),
+  exNote: (el) => openNote(Number(el.dataset.i)),
+  warmup: (el) => openWarmup(Number(el.dataset.i)),
+  library: () => openLibrary(null),
+  muscles: () => openMuscles(),
   bodyHist: () => openBodyHist(),
   rirHelp: (el) => openRirHelp(Number(el.dataset.i)),
   step: (el) => {
     const i = Number(el.dataset.i);
     const d = Number(el.dataset.d);
-    const ex = S.wo.unit.uebungen[i];
+    const ex = exOf(S.wo, i);
     const e = entryFor(i);
     if (el.dataset.f === 'weight') {
       let v = num(e.weight);
-      const st = ex.schritt || (ex.kurzhantel ? (v != null && v + (d < 0 ? -0.01 : 0) >= 10 ? 2 : 1) : 2.5);
+      const st = stepOf(ex, (v ?? 0) + (d < 0 ? -0.01 : 0));
       v = v == null ? (d > 0 ? st : 0) : Math.max(0, v + d * st);
       e.weight = fmt(v);
       $(`#w${i}`).value = e.weight;
@@ -2657,10 +2910,24 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------- Start
 
+// Eigene Übungen und Notizen prüfen (Speicher und Backup)
+function cleanLib(x) {
+  const own = [];
+  for (const o of Array.isArray(x && x.own) ? x.own : []) {
+    const name = o && typeof o.name === 'string' ? o.name.trim().slice(0, 80) : '';
+    if (!name || !GROUPS.includes(o.g) || libFind(name, own)) continue;
+    own.push({ name, g: o.g, h: (Array.isArray(o.h) ? o.h : []).filter((h) => GROUPS.includes(h)), kh: o.kh === true, bw: o.bw === true });
+  }
+  const notes = Object.create(null);
+  for (const [k, v] of Object.entries((x && x.notes) || {})) if (typeof v === 'string' && v.trim()) notes[k.slice(0, 200)] = v.slice(0, 300);
+  return { own, notes };
+}
+
 async function loadData() {
-  const [plan, workouts, runs, days, weeks] = await Promise.all([
-    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'),
+  const [plan, workouts, runs, days, weeks, lib] = await Promise.all([
+    db.kvGet('plan'), db.getAll('workouts'), db.getAll('runs'), db.getAll('days'), db.getAll('weeks'), db.kvGet('lib'),
   ]);
+  S.lib = cleanLib(lib);
   S.plan = (plan && normalizePlan(plan).plan) || normalizePlan(DEFAULT_PLAN).plan;
   S.workouts = workouts;
   S.runs = runs.map((r) => ({ ...r, images: r.images || [] }));
