@@ -465,3 +465,15 @@ details p { margin-top: 8px; }
 /* Check-in: Erinnerung ans Backup */
 .card.bk { border-color: var(--warn); }
 .card.bk b { color: var(--warn); }
+
+/* ---------- Kleine Gewichtskurven (Übungskarte, Überblick, Körpergewicht) ---------- */
+.hist-svg.dense .hist-dot:not(.on) { display: none; }
+.spark-b { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 10px 12px; border-radius: 12px; background: var(--s2); border: 1px solid var(--line); text-align: left; }
+.spark-l { color: var(--mut); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+.spark-n { font-size: 15px; font-weight: 700; }
+.spark-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.spark { flex: 1; min-width: 0; max-width: 190px; width: auto; height: 48px; stroke: none; }
+.spark-v { flex: none; margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; }
+.spark-v b { font-size: 17px; }
+.spark-v small { color: var(--mut); font-size: 12px; }
+.spark-list { display: flex; flex-direction: column; gap: 8px; }

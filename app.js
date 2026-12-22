@@ -8,7 +8,7 @@ import { buildPdf } from './pdf.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -377,9 +377,9 @@ let sheetCtx = null;
 function openSheet(ctx) {
   sheetCtx = ctx;
   $('#sheet').innerHTML = ctx.html();
-  $('#sheet').scrollTop = 0;
   $('#modal').hidden = false;
   document.body.classList.add('modal-open');
+  $('#sheet').scrollTop = 0; // erst jetzt: solange das Blatt verborgen ist, wirkt das nicht
 }
 
 function redrawSheet() {
@@ -710,6 +710,7 @@ function viewWorkout() {
     <div class="wo-timer ${running ? 'ticking' : ''}" id="woTimer">${timerText(wo)}</div>
   </div>`;
   if (wo.unit.hinweis) html += `<p class="note">${esc(wo.unit.hinweis)}</p>`;
+  if (U.some((_, k) => historyOf(exName(wo, k)).length)) html += '<button class="btn" data-act="unitHist">Gewichte im Überblick</button>';
 
   let i = 0;
   while (i < U.length) {
@@ -735,6 +736,7 @@ function viewWorkout() {
       <span>Dauer: ${wo.durationSec != null ? `${Math.round(wo.durationSec / 60)} min` : '–'} · ${wo.sets.length} ${wo.sets.length === 1 ? 'Satz' : 'Sätze'}</span>
       <div class="row"><button class="btn" data-act="editDuration">Dauer ändern</button><button class="btn" data-act="reopen">Fortsetzen</button></div></div>`;
   }
+  html += bodyCard();
   html += `<div class="wo-more">
     <label>Datum <input type="date" value="${wo.date}" data-in="woDate"></label>
     ${wo._draft ? '' : '<button class="link danger" data-act="deleteWorkout">Training löschen</button>'}
@@ -822,6 +824,7 @@ function exCard(i) {
         <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
         ${last || k ? `<button class="link" data-act="history" data-i="${i}">Verlauf</button>` : ''}
       </div>
+      ${exSpark(i)}
       ${up ? '<div class="ex-up">↑ Gewicht erhöhen – letztes Mal in allen Sätzen das obere Ende geschafft</div>' : ''}
       ${ex.hinweis ? `<p class="note">${esc(ex.hinweis)}</p>` : ''}
       ${setRows ? `<div class="sets">${setRows}</div>` : ''}
@@ -1048,7 +1051,7 @@ function histChart(title, xs, vals, sel, o) {
   const P = vals.map((v, k) => [r1(L + xs[k] * (HIST_W - L - R)), py(v)]);
   const last = P[P.length - 1];
   return `<figure class="hist-fig"><figcaption>${esc(title)}</figcaption>
-    <svg class="hist-svg" viewBox="0 0 ${HIST_W} ${H}" role="img" tabindex="0" aria-label="${esc(o.a11y)}" data-xs="${P.map((q) => q[0]).join(',')}">
+    <svg class="hist-svg${vals.length > 25 ? ' dense' : ''}" viewBox="0 0 ${HIST_W} ${H}" role="img" tabindex="0" aria-label="${esc(o.a11y)}" data-xs="${P.map((q) => q[0]).join(',')}">
       ${ticks.map((t) => `<line class="hist-grid" x1="${L}" x2="${HIST_W - R}" y1="${py(t)}" y2="${py(t)}"/><text class="hist-tick" x="${L - 7}" y="${py(t) + 4}" text-anchor="end">${fmt(t)}</text>`).join('')}
       <line class="hist-cross" x1="${P[sel][0]}" x2="${P[sel][0]}" y1="${T - 8}" y2="${H - B}"/>
       <polyline class="hist-line" points="${P.map((q) => q.join(',')).join(' ')}"/>
@@ -1056,6 +1059,113 @@ function histChart(title, xs, vals, sel, o) {
       <text class="hist-end" x="${last[0] + 9}" y="${last[1] + 4}">${esc(fmt(vals[vals.length - 1]) + o.unit)}</text>
       <text class="hist-tick" x="${L}" y="${H - 6}">${esc(o.from)}</text><text class="hist-tick" x="${HIST_W - R}" y="${H - 6}" text-anchor="end">${esc(o.to)}</text>
     </svg></figure>`;
+}
+
+// ---------------------------------------------------------------- Kleine Gewichtskurven
+
+// Kleine Kurve ohne Achsen; die Zahlen stehen immer als Text daneben. Lage nach Datum wie im Verlauf.
+function spark(dates, vals) {
+  const W = 120;
+  const H = 40;
+  const t = dates.map((d) => parseYmd(d).getTime());
+  const n = vals.length;
+  const span = t[n - 1] - t[0];
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const P = vals.map((v, k) => [
+    Math.round((6 + (span > 0 ? (t[k] - t[0]) / span : k / (n - 1)) * (W - 12)) * 10) / 10,
+    Math.round((hi > lo ? 6 + (1 - (v - lo) / (hi - lo)) * (H - 12) : H / 2) * 10) / 10,
+  ]);
+  const z = P[n - 1];
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><polyline class="hist-line" points="${P.map((q) => q.join(',')).join(' ')}"/><circle class="hist-dot" cx="${z[0]}" cy="${z[1]}" r="4.5"/></svg>`;
+}
+
+// "+5 kg", "−1,5 kg" oder "unverändert"
+function diffText(d, unit) {
+  const v = Math.round(d * 100) / 100;
+  return v === 0 ? 'unverändert' : `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}${unit}`;
+}
+
+// Reihe einer Übung: Gewicht im besten Satz je Einheit; bei Übungen ohne Gewicht die Wiederholungen
+function exSeries(i) {
+  const rows = historyOf(exName(S.wo, i)).slice(-HIST_MAX);
+  const hasW = rows.some((r) => r.top.weight != null);
+  return {
+    dates: rows.map((r) => r.w.date),
+    vals: rows.map((r) => (hasW ? r.top.weight ?? 0 : r.top.reps)),
+    unit: hasW ? ' kg' : ' Wdh.',
+    label: hasW ? 'Gewicht · bester Satz' : 'Wiederholungen · bester Satz',
+  };
+}
+
+const sparkNum = (q) => {
+  const n = q.vals.length;
+  return `<span class="spark-v"><b>${esc(fmt(q.vals[n - 1]) + q.unit)}</b><small>${n > 1 ? `${esc(diffText(q.vals[n - 1] - q.vals[0], q.unit))} seit ${dmy(q.dates[0])}` : 'erste Einheit'}</small></span>`;
+};
+
+// Kurve direkt in der offenen Übungskarte; antippen öffnet den ganzen Verlauf
+function exSpark(i) {
+  const q = exSeries(i);
+  if (!q.vals.length) return '';
+  if (q.vals.length < 2) return '<p class="mut small">Die Gewichtskurve erscheint hier ab der zweiten Einheit.</p>';
+  return `<button class="spark-b" data-act="history" data-i="${i}"><span class="spark-l">${q.label}</span><span class="spark-row">${spark(q.dates, q.vals)}${sparkNum(q)}</span></button>`;
+}
+
+// Alle Übungen des offenen Trainings auf einen Blick
+function openUnitHist() {
+  const wo = S.wo;
+  openSheet({
+    html: () => `<h3>Gewichte im Überblick</h3>
+      <p class="mut">${esc(wo.unit.name)} · bester Satz je Einheit</p>
+      <div class="spark-list">${wo.unit.uebungen
+        .map((_, i) => {
+          const q = exSeries(i);
+          const name = `<span class="spark-n">${esc(exName(wo, i))}</span>`;
+          if (!q.vals.length) return `<div class="spark-b">${name}<small class="mut">noch kein Eintrag</small></div>`;
+          return `<button class="spark-b" data-act="one" data-i="${i}">${name}<span class="spark-row">${q.vals.length > 1 ? spark(q.dates, q.vals) : '<small class="mut">Kurve ab der zweiten Einheit</small>'}${sparkNum(q)}</span></button>`;
+        })
+        .join('')}</div>
+      <p class="mut small">Jede Kurve hat ihren eigenen Maßstab. Antippen zeigt alle Einheiten.</p>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { one: (el) => openHistory(Number(el.dataset.i)), cancel: () => closeSheet() },
+  });
+}
+
+// Körpergewicht (aus dem Ernährungs-Tab): Wiegungen der letzten 90 Tage
+function bodySeries() {
+  const from = addDays(today(), -90);
+  const dates = Object.keys(S.days).filter((d) => d >= from && d <= today() && S.days[d].weight != null).sort();
+  return { dates, vals: dates.map((d) => S.days[d].weight), unit: ' kg' };
+}
+
+function bodyCard() {
+  const q = bodySeries();
+  if (q.vals.length < 2) {
+    return `<div class="card"><h2>Körpergewicht</h2><p class="mut small">${q.vals.length ? `Bisher eine Wiegung: ${fmt(q.vals[0], 1)} kg. ` : ''}Die Kurve erscheint ab zwei Wiegungen. Dein Gewicht trägst du unter „Ernährung“ ein.</p></div>`;
+  }
+  return `<button class="spark-b" data-act="bodyHist"><span class="spark-l">Körpergewicht</span><span class="spark-row">${spark(q.dates, q.vals)}${sparkNum(q)}</span></button>`;
+}
+
+function openBodyHist() {
+  const { dates, vals } = bodySeries();
+  const n = vals.length;
+  if (n < 2) return;
+  const t = dates.map((d) => parseYmd(d).getTime());
+  const xs = t.map((v) => (v - t[0]) / (t[n - 1] - t[0]));
+  const o = { from: dmy(dates[0]), to: dmy(dates[n - 1]) };
+  const read = (k) => `${wdName(dates[k])} ${dmy(dates[k])} · ${fmt(vals[k], 1)} kg`;
+  const tiles = [['Zuletzt', `${fmt(vals[n - 1], 1)} kg`, dmy(dates[n - 1])], ['Veränderung', diffText(vals[n - 1] - vals[0], ' kg'), `seit ${o.from}`], ['Wiegungen', String(n), 'letzte 90 Tage']];
+  openSheet({
+    hist: { n, sel: n - 1, read },
+    html: () => `<h3>Körpergewicht</h3>
+      <div class="hist-tiles">${tiles.map(([l, v, sub]) => `<div class="hist-tile"><small>${l}</small><b>${esc(v)}</b><span>${esc(sub)}</span></div>`).join('')}</div>
+      <p class="hist-read" id="histRead" aria-live="polite">${esc(read(n - 1))}</p>
+      ${histChart('Körpergewicht in kg', xs, vals, n - 1, { ...o, unit: ' kg', minStep: 0.5, mult: [1, 2, 5, 10], a11y: `Körpergewicht, ${n} Wiegungen vom ${o.from} bis ${o.to}, zuletzt ${fmt(vals[n - 1], 1)} kg` })}
+      <p class="mut small">Über die Kurve tippen oder ziehen zeigt die einzelne Wiegung.</p>
+      <div class="hist-list"><div class="hist-h">Wiegungen</div>${dates.map((_, k) => n - 1 - k).map((k) => `<div><span>${wdName(dates[k])} ${dmy(dates[k])}</span><span>${fmt(vals[k], 1)} kg</span></div>`).join('')}</div>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { cancel: () => closeSheet() },
+  });
 }
 
 function openHistory(i) {
@@ -2252,6 +2362,8 @@ const ACT = {
   },
   figGuide: (el) => openGuide(el.dataset.fig, exName(S.wo, Number(el.dataset.i))),
   history: (el) => openHistory(Number(el.dataset.i)),
+  unitHist: () => openUnitHist(),
+  bodyHist: () => openBodyHist(),
   rirHelp: (el) => openRirHelp(Number(el.dataset.i)),
   step: (el) => {
     const i = Number(el.dataset.i);
