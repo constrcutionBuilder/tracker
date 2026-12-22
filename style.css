@@ -229,6 +229,9 @@ a.btn.primary { color: var(--acc-ink); }
 .ex-spec, .ex-last { font-size: 15px; display: flex; flex-direction: column; }
 .ex-spec span, .ex-last span { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--mut); }
 .ex-last { color: var(--tx); }
+.ex-lastrow { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.ex-lastrow .ex-last { flex: 1; min-width: 0; }
+.ex-lastrow .link { flex: none; padding: 8px 2px 0 8px; }
 .ex-swapnote { font-size: 13.5px; color: var(--warn); }
 .ex-up { background: var(--acc-dim); color: var(--acc); border-radius: 10px; padding: 9px 12px; font-weight: 650; font-size: 14.5px; }
 
@@ -250,6 +253,11 @@ a.btn.primary { color: var(--acc-ink); }
 .rir > span small { font-weight: 500; font-size: 10.5px; }
 .rir button { height: 46px; border-radius: 12px; background: var(--s2); border: 1px solid var(--line); font-weight: 700; text-align: center; }
 .rir button.on { background: var(--acc-dim); border-color: var(--acc); color: var(--acc); }
+/* Beschriftung "RIR ?" ist selbst ein Knopf und öffnet die Erklärung */
+.rir button.rir-q { height: 46px; padding: 0; background: none; border: 0; border-radius: 8px; text-align: left; font-size: 13px; font-weight: 700; color: var(--mut); display: flex; flex-direction: column; justify-content: center; line-height: 1.1; }
+.rir-q span { display: inline-flex; align-items: center; gap: 4px; }
+.rir-q i { font-style: normal; font-size: 10.5px; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--mut); display: inline-flex; align-items: center; justify-content: center; }
+.rir-q small { font-weight: 500; font-size: 10.5px; }
 
 .fin { align-items: stretch; }
 .fin b { color: var(--acc); font-size: 17px; }
@@ -406,3 +414,54 @@ details p { margin-top: 8px; }
 @media (min-width: 700px) {
   #sheet { border-radius: 22px; margin-bottom: 5vh; border: 1px solid var(--line); }
 }
+
+/* ---------- Verlauf einer Übung (Blatt) ---------- */
+.hist-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.hist-tile { background: var(--s2); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hist-tile small { color: var(--mut); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
+.hist-tile b { font-size: 21px; line-height: 1.15; }
+.hist-tile span { color: var(--mut); font-size: 12.5px; }
+.hist-read { font-size: 15px; font-weight: 600; min-height: 2.6em; }
+.hist-fig { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.hist-fig figcaption { color: var(--mut); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+.hist-svg { display: block; width: 100%; max-width: 460px; height: auto; touch-action: pan-y; -webkit-user-select: none; user-select: none; border-radius: 8px; stroke: none; }
+.hist-svg text { stroke: none; }
+.hist-svg:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+/* Eine Reihe je Kurve; die Farbe ist eine dunklere Stufe des App-Grüns, die auf dem dunklen Blatt ruhig bleibt */
+.hist-line { fill: none; stroke: #7ab232; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.hist-dot { fill: #7ab232; stroke: var(--s1); stroke-width: 2; }
+.hist-grid { stroke: var(--line); stroke-width: 1; }
+.hist-cross { stroke: var(--mut); stroke-width: 1; }
+.hist-tick { fill: var(--mut); font-size: 11px; font-variant-numeric: tabular-nums; }
+.hist-end { fill: var(--tx); font-size: 11.5px; font-weight: 700; }
+.hist-list { display: flex; flex-direction: column; font-size: 14.5px; }
+.hist-h { color: var(--mut); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; padding-bottom: 2px; }
+.hist-list > div:not(.hist-h) { display: grid; grid-template-columns: 78px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.hist-list > div:not(.hist-h) span:first-child { color: var(--mut); font-variant-numeric: tabular-nums; }
+
+/* Erklärung RIR */
+.help-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.help-list li { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: baseline; }
+.help-list b { color: var(--acc); font-size: 17px; }
+
+/* Einstellungen: Schalter */
+.chk { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; }
+.chk input { flex: none; width: 50px; height: 30px; min-height: 0; padding: 0; border-radius: 15px; background: var(--s3); position: relative; cursor: pointer; transition: background 0.15s; }
+.chk input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--tx); transition: transform 0.15s; }
+.chk input:checked { background: var(--acc); border-color: var(--acc); }
+.chk input:checked::after { transform: translateX(20px); background: var(--acc-ink); }
+.chk input:disabled { opacity: 0.4; cursor: default; }
+.chk input:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+
+/* Mahlzeit hinzufügen: zuletzt Gegessenes */
+.recent { display: flex; flex-direction: column; gap: 6px; }
+.recent-h { color: var(--mut); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+.recent-b { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 12px; border-radius: 12px; background: var(--s2); border: 1px solid var(--line); text-align: left; }
+.recent-n { min-width: 0; display: flex; flex-direction: column; }
+.recent-n b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-n small, .recent-k small { color: var(--mut); font-size: 12px; font-weight: 500; }
+.recent-k { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 14.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Check-in: Erinnerung ans Backup */
+.card.bk { border-color: var(--warn); }
+.card.bk b { color: var(--warn); }

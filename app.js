@@ -1,6 +1,6 @@
 import { db, STORES } from './db.js';
 import {
-  WD, parseYmd, today, addDays, wdName, mondayOf, weekDays, dm, isoWeek,
+  WD, ymd, parseYmd, today, addDays, wdName, mondayOf, weekDays, dm, isoWeek,
   num, fmt, mmss, esc, uid, clone, pad,
 } from './util.js';
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
@@ -8,7 +8,7 @@ import { buildPdf } from './pdf.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -29,6 +29,8 @@ const S = {
   wo: null,     // geöffnetes Training
   openEx: 0,
   anim: true,   // bewegte Figur der Übung in der geöffneten Karte zeigen
+  awake: true,  // Bildschirm anlassen, solange ein laufendes Training offen ist
+  backupAt: 0,  // Zeitpunkt des letzten gesicherten Backups (ms); 0 = noch nie
   entry: {},    // Übungsindex -> { weight, reps, rir } (noch nicht eingetragen)
   askedFinish: false,
   rest: null,   // { end, total, done }
@@ -44,6 +46,8 @@ function saveUi() {
       woId: S.wo && !S.wo._draft ? S.wo.id : null,
       openEx: S.openEx,
       anim: S.anim,
+      awake: S.awake,
+      backupAt: S.backupAt,
       rest: S.rest,
     }));
   } catch {}
@@ -55,6 +59,8 @@ function loadUi() {
   if (!u) return;
   if (['gym', 'runs', 'food'].includes(u.tab)) S.tab = u.tab;
   if (u.anim === false) S.anim = false;
+  if (u.awake === false) S.awake = false;
+  if (Number.isFinite(u.backupAt) && u.backupAt > 0) S.backupAt = u.backupAt;
   // Ein laufendes Training von heute wird nach einem Neustart der App wieder geöffnet.
   const wo = u.woId && S.workouts.find((w) => w.id === u.woId);
   const recent = wo && wo.startTs && Date.now() - wo.startTs < 6 * 3600e3;
@@ -457,12 +463,62 @@ function download(blob, name) {
 
 // Datei übergeben: auf dem iPhone über das Teilen-Menü, sonst als Download.
 // Muss direkt aus einem Tipp heraus aufgerufen werden.
+// Ergebnis: true, wenn die Datei geteilt oder heruntergeladen wurde; false, wenn das Teilen-Menü abgebrochen wurde
 function saveFile(blob, name) {
   const file = new File([blob], name, { type: blob.type });
   if (isTouch && navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') download(blob, name); });
-  } else download(blob, name);
+    return navigator.share({ files: [file] }).then(
+      () => true,
+      (e) => {
+        if (e.name === 'AbortError') return false;
+        download(blob, name);
+        return true;
+      },
+    );
+  }
+  download(blob, name);
+  return Promise.resolve(true);
 }
+
+// ---------------------------------------------------------------- Bildschirm anlassen
+
+// Solange ein laufendes Training offen ist, soll sich der Bildschirm nicht abschalten (Wake Lock).
+// Das Gerät gibt die Sperre von selbst frei, sobald die App in den Hintergrund geht; beim Zurückkommen
+// und nach jedem Neuzeichnen wird neu geprüft. Abschaltbar in den Einstellungen (S.awake).
+// Bleibt das Handy 20 Minuten unberührt liegen, darf es sich wieder abschalten (Akku); der nächste Tipp
+// hält den Bildschirm wieder an.
+const canWake = 'wakeLock' in navigator;
+const WAKE_IDLE_MS = 20 * 60 * 1000;
+let wakeLock = null;
+let wakeBusy = false;
+let lastTouch = Date.now();
+const wantAwake = () =>
+  S.awake && S.view === 'main' && S.tab === 'gym' && !!S.wo && !S.wo.finished && !isManual(S.wo) && !document.hidden && Date.now() - lastTouch < WAKE_IDLE_MS;
+async function syncWake() {
+  if (!canWake || wakeBusy) return;
+  if (wantAwake() && !wakeLock) {
+    wakeBusy = true;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      wakeLock = lock;
+    } catch {
+      // z. B. Stromsparmodus: dann bleibt es beim normalen Verhalten des Geräts
+    }
+    wakeBusy = false;
+    if (!wantAwake()) syncWake(); // inzwischen nicht mehr nötig
+  } else if (!wantAwake() && wakeLock) {
+    const lock = wakeLock;
+    wakeLock = null;
+    try { await lock.release(); } catch {}
+  }
+}
+document.addEventListener('visibilitychange', syncWake);
+document.addEventListener('pointerdown', () => {
+  lastTouch = Date.now();
+  if (!wakeLock) syncWake();
+}, true);
+if (canWake) setInterval(syncWake, 30000); // gibt die Sperre frei, wenn lange nichts angetippt wurde
 
 // ---------------------------------------------------------------- Pausen-Countdown
 
@@ -762,7 +818,10 @@ function exCard(i) {
       ${anim}
       <div class="ex-spec"><span>Vorgabe</span>${esc(specText(ex))}</div>
       ${swapped ? `<div class="ex-swapnote">Heute statt: ${esc(ex.name)}</div>` : ''}
-      <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
+      <div class="ex-lastrow">
+        <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
+        ${last || k ? `<button class="link" data-act="history" data-i="${i}">Verlauf</button>` : ''}
+      </div>
       ${up ? '<div class="ex-up">↑ Gewicht erhöhen – letztes Mal in allen Sätzen das obere Ende geschafft</div>' : ''}
       ${ex.hinweis ? `<p class="note">${esc(ex.hinweis)}</p>` : ''}
       ${setRows ? `<div class="sets">${setRows}</div>` : ''}
@@ -775,7 +834,7 @@ function exCard(i) {
           <div class="stp"><button data-act="step" data-f="reps" data-d="-1" data-i="${i}" aria-label="Weniger Wiederholungen">−</button>
           <input id="r${i}" inputmode="numeric" autocomplete="off" value="${esc(e.reps)}" placeholder="${repsDefault(i)}" data-in="entry" data-f="reps" data-i="${i}">
           <button data-act="step" data-f="reps" data-d="1" data-i="${i}" aria-label="Mehr Wiederholungen">+</button></div></div>
-        <div class="rir"><span>RIR<small>optional</small></span>${rirButtons(e.rir, 'rir', i)}</div>
+        <div class="rir"><button class="rir-q" data-act="rirHelp" data-i="${i}" aria-label="Was bedeutet RIR?"><span>RIR<i>?</i></span><small>optional</small></button>${rirButtons(e.rir, 'rir', i)}</div>
         <button class="btn primary big" data-act="logSet" data-i="${i}">${k < ex.saetze ? `Satz ${k + 1} eintragen` : 'Zusatzsatz eintragen'}</button>
       </div>
       <button class="link" data-act="swap" data-i="${i}">⇄ Übung tauschen (nur heute)</button>
@@ -832,7 +891,10 @@ async function logSet(i) {
   // Ein neuer Satz beendet die laufende Pause; danach startet ggf. die nächste
   S.rest = null;
   if (live && rest && !done) startRest(ex.pauseSek);
+  $('#toast').hidden = true; // ein Hinweis vom vorigen Satz gilt nicht mehr
   render();
+  // Supersatz: Die App springt ohne Pause zur Partner-Übung. Kurz sagen, warum.
+  if (!rest && !done && next !== i) toast(`Supersatz: weiter mit ${exName(wo, next)}${live ? ', Pause danach' : ''}`);
   if (done && !wo.finished && !S.askedFinish) {
     S.askedFinish = true;
     finishFlow(true);
@@ -927,6 +989,188 @@ function openEditSet(id) {
       },
       cancel: () => closeSheet(),
     },
+  });
+}
+
+// ---------------------------------------------------------------- Verlauf einer Übung
+
+const HIST_MAX = 20; // so viele Einheiten zeigen Kurven und Liste höchstens
+const HIST_W = 340;  // Breite der Kurven in SVG-Einheiten
+
+// Alle Trainings, in denen die Übung (nach Namen) vorkam, älteste zuerst.
+// top = bester Satz: der schwerste, bei gleichem Gewicht der mit den meisten Wiederholungen.
+function historyOf(name) {
+  const out = [];
+  for (const w of S.workouts) {
+    const sets = w.sets.filter((x) => x.name === name);
+    if (!sets.length) continue;
+    const top = sets.reduce((a, x) => {
+      const wa = a.weight ?? -Infinity;
+      const wx = x.weight ?? -Infinity;
+      return wx > wa || (wx === wa && x.reps > a.reps) ? x : a;
+    });
+    out.push({ w, sets, top });
+  }
+  return out.sort((a, b) => byDate(a.w, b.w));
+}
+
+// Runde Achsenwerte, die lo und hi einschließen (etwa drei Schritte). mult: erlaubte Schrittweiten je Zehnerpotenz
+function niceTicks(lo, hi, minStep, mult) {
+  if (hi - lo < minStep) {
+    lo -= minStep;
+    hi += minStep;
+  }
+  const raw = (hi - lo) / 3;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(minStep, mult.map((m) => m * mag).find((v) => v >= raw - 1e-9));
+  const t = [];
+  for (let v = Math.floor(lo / step + 1e-9) * step; v < hi + step - 1e-9; v += step) t.push(Math.round(v * 1000) / 1000);
+  return t;
+}
+
+// Datum mit Jahr, wenn es nicht das laufende ist: "21.12." bzw. "21.12.25"
+const dmy = (d) => dm(d) + (d.slice(0, 4) !== today().slice(0, 4) ? d.slice(2, 4) : '');
+
+// Kurve einer Reihe als SVG (Farben und Strichstärken: style.css, .hist-…). Zwei Messgrößen bekommen je eine
+// eigene Kurve mit eigener Achse statt einer gemeinsamen mit zwei Skalen.
+// xs: Lage je Einheit von 0 bis 1, vals: Werte, sel: gewählte Einheit
+function histChart(title, xs, vals, sel, o) {
+  const H = 136;
+  const L = 36;
+  const R = 62;
+  const T = 14;
+  const B = 22;
+  const ticks = niceTicks(Math.min(...vals), Math.max(...vals), o.minStep, o.mult);
+  const y0 = ticks[0];
+  const y1 = ticks[ticks.length - 1];
+  const r1 = (n) => Math.round(n * 10) / 10;
+  const py = (v) => r1(T + (1 - (v - y0) / (y1 - y0)) * (H - T - B));
+  const P = vals.map((v, k) => [r1(L + xs[k] * (HIST_W - L - R)), py(v)]);
+  const last = P[P.length - 1];
+  return `<figure class="hist-fig"><figcaption>${esc(title)}</figcaption>
+    <svg class="hist-svg" viewBox="0 0 ${HIST_W} ${H}" role="img" tabindex="0" aria-label="${esc(o.a11y)}" data-xs="${P.map((q) => q[0]).join(',')}">
+      ${ticks.map((t) => `<line class="hist-grid" x1="${L}" x2="${HIST_W - R}" y1="${py(t)}" y2="${py(t)}"/><text class="hist-tick" x="${L - 7}" y="${py(t) + 4}" text-anchor="end">${fmt(t)}</text>`).join('')}
+      <line class="hist-cross" x1="${P[sel][0]}" x2="${P[sel][0]}" y1="${T - 8}" y2="${H - B}"/>
+      <polyline class="hist-line" points="${P.map((q) => q.join(',')).join(' ')}"/>
+      ${P.map((q, k) => `<circle class="hist-dot${k === sel ? ' on' : ''}" cx="${q[0]}" cy="${q[1]}" r="${k === sel ? 5.5 : 4}"/>`).join('')}
+      <text class="hist-end" x="${last[0] + 9}" y="${last[1] + 4}">${esc(fmt(vals[vals.length - 1]) + o.unit)}</text>
+      <text class="hist-tick" x="${L}" y="${H - 6}">${esc(o.from)}</text><text class="hist-tick" x="${HIST_W - R}" y="${H - 6}" text-anchor="end">${esc(o.to)}</text>
+    </svg></figure>`;
+}
+
+function openHistory(i) {
+  const wo = S.wo;
+  const base = wo.unit.uebungen[i];
+  const name = exName(wo, i);
+  const ex = name !== base.name ? { ...base, kurzhantel: /\bKH\b|Kurzhantel/i.test(name) } : base;
+  const all = historyOf(name);
+  const rows = all.slice(-HIST_MAX);
+  const n = rows.length;
+  if (!n) return toast('Noch kein Eintrag für diese Übung');
+  const hasW = all.some((r) => r.top.weight != null);
+  const read = (k) => `${wdName(rows[k].w.date)} ${dmy(rows[k].w.date)} · ${fmtSets(rows[k].sets, ex, true)}${fmtRir(rows[k].sets)}`;
+
+  // Bestwerte über alle Einheiten
+  const bestW = hasW ? all.reduce((a, r) => (r.top.weight > a.top.weight || (r.top.weight === a.top.weight && r.top.reps > a.top.reps) ? r : a)) : null;
+  let bestR = null;
+  for (const r of all) for (const x of r.sets) if (!bestR || x.reps > bestR.x.reps || (x.reps === bestR.x.reps && (x.weight ?? 0) > (bestR.x.weight ?? 0))) bestR = { r, x };
+  const tiles = [
+    bestW ? ['Höchstes Gewicht', fmtW(bestW.top.weight, ex, true), `× ${bestW.top.reps} · ${dmy(bestW.w.date)}`] : null,
+    ['Meiste Wdh.', String(bestR.x.reps), `${hasW ? `${bestR.x.weight == null ? 'ohne Gewicht' : `bei ${fmtW(bestR.x.weight, ex)}`} · ` : ''}${dmy(bestR.r.w.date)}`],
+    ['Einheiten', String(all.length), `seit ${dmy(all[0].w.date)}`],
+  ].filter(Boolean);
+
+  // Kurven ab der zweiten Einheit; Lage nach Datum, damit Lücken sichtbar bleiben
+  let charts = '<p class="mut">Die Kurven erscheinen ab der zweiten Einheit.</p>';
+  if (n > 1) {
+    const t = rows.map((r) => parseYmd(r.w.date).getTime());
+    const span = t[n - 1] - t[0];
+    const xs = rows.map((_, k) => (span > 0 ? (t[k] - t[0]) / span : k / (n - 1)));
+    const o = { from: dmy(rows[0].w.date), to: dmy(rows[n - 1].w.date) };
+    const wTitle = ex.koerpergewicht ? 'Zusatzgewicht' : ex.kurzhantel ? 'Gewicht je Hand' : 'Gewicht';
+    const era = `${n} Einheiten vom ${o.from} bis ${o.to}`;
+    charts =
+      (hasW
+        ? histChart(`${wTitle} · bester Satz`, xs, rows.map((r) => r.top.weight ?? 0), n - 1, { ...o, unit: ' kg', minStep: 1, mult: [1, 2, 2.5, 5, 10], a11y: `${wTitle} im besten Satz, ${era}, zuletzt ${fmt(rows[n - 1].top.weight ?? 0)} kg` })
+        : '') +
+      histChart(`Wiederholungen · ${hasW ? 'bester Satz' : 'bester Satz der Einheit'}`, xs, rows.map((r) => r.top.reps), n - 1, { ...o, unit: '', minStep: 1, mult: [1, 2, 5, 10], a11y: `Wiederholungen im besten Satz, ${era}, zuletzt ${rows[n - 1].top.reps}` }) +
+      `<p class="mut small">${hasW ? 'Bester Satz = schwerster Satz der Einheit. ' : ''}Über eine Kurve tippen oder ziehen zeigt die Einheit.</p>`;
+  }
+
+  openSheet({
+    hist: { n, sel: n - 1, read },
+    html: () => `<h3>Verlauf</h3>
+      <p class="mut">${esc(name)}</p>
+      <div class="hist-tiles">${tiles.map(([l, v, sub]) => `<div class="hist-tile"><small>${l}</small><b>${esc(v)}</b><span>${esc(sub)}</span></div>`).join('')}</div>
+      ${n > 1 ? `<p class="hist-read" id="histRead" aria-live="polite">${esc(read(n - 1))}</p>` : ''}
+      ${charts}
+      <div class="hist-list"><div class="hist-h">${all.length > n ? `Letzte ${n} Einheiten` : n === 1 ? 'Einheit' : 'Alle Einheiten'}</div>
+        ${rows.map((_, k) => n - 1 - k).map((k) => `<div><span>${wdName(rows[k].w.date)} ${dmy(rows[k].w.date)}</span><span>${esc(fmtSets(rows[k].sets, ex, true) + fmtRir(rows[k].sets))}</span></div>`).join('')}
+      </div>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { cancel: () => closeSheet() },
+  });
+}
+
+// Einheit k im Verlauf wählen: Fadenkreuz und Punkt in beiden Kurven, Text darüber
+function histSelect(k) {
+  const h = sheetCtx && sheetCtx.hist;
+  if (!h || k < 0 || k >= h.n || k === h.sel) return;
+  h.sel = k;
+  for (const svg of document.querySelectorAll('#sheet .hist-svg')) {
+    const x = svg.dataset.xs.split(',')[k];
+    const cross = svg.querySelector('.hist-cross');
+    cross.setAttribute('x1', x);
+    cross.setAttribute('x2', x);
+    svg.querySelectorAll('.hist-dot').forEach((c, j) => {
+      c.classList.toggle('on', j === k);
+      c.setAttribute('r', j === k ? 5.5 : 4);
+    });
+  }
+  const out = $('#histRead');
+  if (out) out.textContent = h.read(k);
+}
+
+// Tippen, Ziehen oder Zeigen über einer Kurve wählt die nächstgelegene Einheit; Pfeiltasten gehen eine weiter
+function histPoint(e) {
+  const svg = sheetCtx && sheetCtx.hist && e.target.closest ? e.target.closest('.hist-svg') : null;
+  if (!svg) return;
+  const r = svg.getBoundingClientRect();
+  const x = ((e.clientX - r.left) / r.width) * HIST_W;
+  const xs = svg.dataset.xs.split(',').map(Number);
+  let best = 0;
+  xs.forEach((v, k) => { if (Math.abs(v - x) < Math.abs(xs[best] - x)) best = k; });
+  histSelect(best);
+}
+document.addEventListener('pointerdown', histPoint);
+document.addEventListener('pointermove', histPoint);
+document.addEventListener('keydown', (e) => {
+  const h = sheetCtx && sheetCtx.hist;
+  if (!h || !e.target.classList || !e.target.classList.contains('hist-svg')) return;
+  if (e.key === 'ArrowLeft') histSelect(h.sel - 1);
+  else if (e.key === 'ArrowRight') histSelect(h.sel + 1);
+  else return;
+  e.preventDefault();
+});
+
+// ---------------------------------------------------------------- Erklärung RIR
+
+function openRirHelp(i) {
+  const ex = S.wo.unit.uebungen[i];
+  openSheet({
+    html: () => `<h3>Was bedeutet RIR?</h3>
+      <p><b>Reps in Reserve</b>, also Wiederholungen in Reserve: wie viele saubere Wiederholungen du am Ende des Satzes noch geschafft hättest.</p>
+      <ul class="help-list">
+        <li><b>0</b><span>keine einzige mehr</span></li>
+        <li><b>1–2</b><span>ein bis zwei wären noch gegangen</span></li>
+        <li><b>4+</b><span>noch viel Luft</span></li>
+      </ul>
+      <p class="mut">${ex.rir
+        ? `Vorgabe für diese Übung: RIR ${esc(ex.rir)}. Wähle das Gewicht so, dass im Bereich von ${range(ex)} Wiederholungen am Ende noch etwa so viele drin wären.`
+        : 'Steht in der Vorgabe ein RIR-Wert, wählst du das Gewicht so, dass am Ende des Satzes noch etwa so viele Wiederholungen drin wären.'}</p>
+      <p class="mut small">Die Angabe ist freiwillig. Sie steht später im Check-in.</p>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { cancel: () => closeSheet() },
   });
 }
 
@@ -1205,8 +1449,25 @@ function viewFood() {
 const MACROS = [['protein', 'Protein'], ['carbs', 'Kohlenhydrate'], ['fat', 'Fett']];
 
 // Ohne meal: neue Mahlzeit (über Claude oder von Hand). Mit meal: bearbeiten oder löschen.
+// Zuletzt eingetragene Mahlzeiten zum schnellen Wiederholen: jede (nach Namen) nur einmal, neueste zuerst
+function recentMeals(max) {
+  const all = Object.values(S.days).flatMap((d) => d.meals || []);
+  all.sort((a, b) => b.ts - a.ts);
+  const seen = new Set();
+  const out = [];
+  for (const x of all) {
+    const key = x.name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(x);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 function openMealSheet(date, meal) {
   const isNew = !meal;
+  const recent = isNew ? recentMeals(5) : [];
   const mf = (v) => (v == null ? '' : fmt(v));
   const m = isNew
     ? { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '', cat: catByTime(Date.now()) }
@@ -1296,6 +1557,13 @@ function openMealSheet(date, meal) {
       }
       return `<h3>Mahlzeit hinzufügen</h3>
         <p class="mut">${dayLine}</p>
+        ${recent.length
+          ? `<div class="recent"><div class="recent-h">Zuletzt gegessen · ein Tipp trägt es wieder ein</div>
+              ${recent.map((x) => `<button class="recent-b" data-act="again" data-id="${esc(x.id)}">
+                <span class="recent-n"><b>${esc(x.name)}</b><small>${MEAL_CATS.find((c) => c[0] === mealCat(x))[1]}</small></span>
+                <span class="recent-k">${kc(x.kcal)} kcal${x.protein != null ? `<small>${Math.round(x.protein)} g Protein</small>` : ''}</span></button>`).join('')}
+            </div>`
+          : ''}
         <label class="fl">Hinweis für die Schätzung (optional)<input data-in="hint" value="${esc(hint)}" placeholder="z. B. ca. 200 g Reis, mit Öl gebraten" autocomplete="off" maxlength="300"></label>
         <div class="sheet-btns">
           ${claudeLink('primary big two', 'In Claude schätzen', 'Prompt wird kopiert, Claude öffnet sich')}
@@ -1386,6 +1654,26 @@ function openMealSheet(date, meal) {
         closeSheet();
         render();
       },
+      // Zuletzt gegessene Mahlzeit mit denselben Werten und derselben Art noch einmal eintragen
+      again: async (el) => {
+        const src = recent.find((x) => x.id === el.dataset.id);
+        if (!src || saving) return;
+        saving = true;
+        const out = { ...clone(src), id: uid(), ts: Date.now(), cat: mealCat(src) };
+        const r = dayRec(date);
+        const before = r.meals;
+        try {
+          r.meals = [...before, out];
+          await saveDay(date);
+        } catch {
+          r.meals = before;
+          saving = false;
+          return toast('Mahlzeit konnte nicht gespeichert werden');
+        }
+        closeSheet();
+        render();
+        toast(`${out.name} eingetragen`);
+      },
       cancel: () => closeSheet(),
     },
     ins: {
@@ -1422,6 +1710,13 @@ function viewCheckin() {
   <button class="btn primary big two" data-act="share">Check-in teilen<small id="shareSub"></small></button>
   <div class="row"><button class="btn big" data-act="pdf">Als PDF exportieren</button><button class="btn big" data-act="copy">Text kopieren</button></div>
   <p class="mut small">Kommt der Text beim Teilen in der anderen App nicht an: erst „Text kopieren“, dann teilen und dort einfügen.</p>
+  ${(() => {
+    // Erinnerung ans Backup: Die Daten liegen nur auf diesem Gerät
+    const b = backupAge();
+    return b.due
+      ? `<div class="card bk"><b>Backup fällig</b><p class="mut">Letztes Backup: ${b.text}. Alle Daten liegen nur auf diesem Gerät.</p><button class="btn big" data-act="exportBackup">Backup exportieren</button></div>`
+      : '';
+  })()}
   <div class="card sent">
     ${W.sent
       ? `<b>✓ Als gesendet markiert${W.sentAt ? ` (${dm(W.sentAt)})` : ''}</b><button class="btn" data-act="toggleSent">Zurücknehmen</button>`
@@ -1573,6 +1868,11 @@ function viewSettings() {
     <button class="btn big" data-act="exportBackup">Backup exportieren</button>
     <label class="btn big"><input type="file" class="vh" accept=".json,application/json" data-in="backupFile">Backup importieren</label>
     <p class="mut small">Gespeichert: Trainings ${S.workouts.length} · Läufe ${S.runs.length} · Ernährungstage ${Object.keys(S.days).length} · Bilder ${nImg}</p>
+    <p class="mut small">Letztes Backup: ${backupAge().text}</p>
+  </div>
+  <div class="card">
+    <h2>Training</h2>
+    <label class="chk"><input type="checkbox" data-in="awake" ${S.awake && canWake ? 'checked' : ''} ${canWake ? '' : 'disabled'}><span>Bildschirm anlassen, solange ein Training läuft${canWake ? '' : ' (auf diesem Gerät nicht möglich)'}</span></label>
   </div>
   <div class="card">
     <h2>App</h2>
@@ -1645,8 +1945,26 @@ async function exportBackup() {
     html: () => `<h3>Backup ist fertig</h3>
       <p class="mut">${esc(name)} · ${fmt(mb < 0.1 ? 0.1 : mb, 1)} MB · Bilder: ${images.length}</p>
       <div class="sheet-btns"><button class="btn primary big" data-act="ok">Datei sichern</button><button class="btn big" data-act="cancel">Schließen</button></div>`,
-    acts: { ok: () => saveFile(blob, name), cancel: () => closeSheet() },
+    acts: {
+      ok: async () => {
+        if (!(await saveFile(blob, name))) return; // Teilen abgebrochen: das Sheet bleibt für einen zweiten Versuch offen
+        S.backupAt = Date.now();
+        closeSheet();
+        render();
+        toast('Backup gesichert');
+      },
+      cancel: () => closeSheet(),
+    },
   });
+}
+
+// Wie alt ist das letzte Backup? due: Erinnerung zeigen (noch nie oder älter als eine Woche, und es gibt Daten)
+function backupAge() {
+  const has = S.workouts.length > 0 || S.runs.length > 0 || Object.keys(S.days).length > 0;
+  if (!S.backupAt) return { text: 'noch nie', due: has };
+  const days = Math.floor((Date.now() - S.backupAt) / 86400000);
+  const when = days <= 0 ? 'heute' : days === 1 ? 'gestern' : `vor ${days} Tagen`;
+  return { text: `${when} (${dm(ymd(new Date(S.backupAt)))})`, due: has && days >= 7 };
 }
 
 // ----- Backup prüfen: Eine Backup-Datei ist fremde Eingabe. Es wird nur übernommen, was dem
@@ -1822,6 +2140,7 @@ function render() {
   else html = viewFood();
   $('#main').innerHTML = html;
   mountFig(); // bewegte Figur wieder in die offene Übungskarte hängen (oder anhalten, wenn keine offen ist)
+  syncWake(); // Bildschirm anlassen, solange ein laufendes Training offen ist
 
   // Kopfzeile und Tab-Leiste
   const ws = S.weekStart;
@@ -1932,6 +2251,8 @@ const ACT = {
     render();
   },
   figGuide: (el) => openGuide(el.dataset.fig, exName(S.wo, Number(el.dataset.i))),
+  history: (el) => openHistory(Number(el.dataset.i)),
+  rirHelp: (el) => openRirHelp(Number(el.dataset.i)),
   step: (el) => {
     const i = Number(el.dataset.i);
     const d = Number(el.dataset.d);
@@ -2094,6 +2415,11 @@ const ACT = {
 let ciTimer;
 let noteTimer;
 const IN = {
+  awake: (el) => {
+    S.awake = el.checked;
+    saveUi();
+    syncWake();
+  },
   entry: (el) => {
     entryFor(Number(el.dataset.i))[el.dataset.f] = el.value;
   },

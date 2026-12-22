@@ -3,7 +3,7 @@
 // Bei jeder neuen App-Version den Namen CACHE erhöhen: Dann lädt die App die neuen Dateien und
 // startet sich einmal selbst neu (siehe app.js), sodass ein Update schon beim ersten Öffnen ankommt.
 
-const CACHE = 'tracker-v10';
+const CACHE = 'tracker-v11';
 // Modell der Übungs-Figur (siehe figur.js, ca. 2,8 MB): eigener Speicher, der App-Updates überlebt. Der Dateiname
 // enthält die Version (fig/figur-v1.bin), die Datei ändert sich also nie – einmal geladen, kommt sie immer von hier.
 const FIG_CACHE = 'tracker-fig-v1';
