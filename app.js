@@ -8,7 +8,7 @@ import { buildPdf } from './pdf.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;

@@ -17,6 +17,7 @@ const MODEL_URL = 'fig/figur-v1.bin';
 const SCRIPTS = ['fig/fig-rig.js', 'fig/fig-ex.js', 'fig/fig-guide.js', 'fig/fig-text.js', 'fig/fig-gl.js'];
 const REP_MS = 3400;      // Dauer einer Wiederholung
 const FRAME_MS = 33;      // höchstens etwa 30 Bilder je Sekunde: reicht für die ruhige Bewegung und schont den Akku
+const MAX_DPR = 3;        // Zeichenfläche in voller Bildschirmauflösung (iPhone: 3 Pixel je Punkt), sonst wirkt die Figur unscharf
 const START_PHASE = 0.3;  // in dieser Stellung sind auch die Vorschaubilder gezeichnet
 
 // Übungsname im Plan -> Kennung der Figur (fig/fig-ex.js) und Name des Vorschaubilds (fig/thumbs/<Kennung>.webp)
@@ -229,7 +230,7 @@ function makePlayer(F, model) {
   const R = F.createRenderer(canvas, model, rig, { theme: 'dark' });
   if (!R) throw new Error('WebGL 2 nicht verfügbar');
   const EX = new Map(F.EXERCISES.map((e) => [e.id, e]));
-  const st = { ex: null, phase: 0, yaw: 0, pitch: 0, visible: !document.hidden, onscreen: true, quality: 1, last: 0, slow: 0, raf: 0, W: 0, H: 0, dead: false };
+  const st = { ex: null, phase: 0, yaw: 0, pitch: 0, visible: !document.hidden, onscreen: true, quality: 1, dpr: 1, lineK: 1, last: 0, slow: 0, fast: 0, ups: 0, raf: 0, W: 0, H: 0, dead: false };
 
   function draw() {
     const ex = st.ex;
@@ -238,7 +239,8 @@ function makePlayer(F, model) {
     const out = rig.solve(ex.pose(u, rig));
     if (ex.dyn) rig.setProps(ex.dyn(out, u, rig));
     const zoom = c.zoom * fitZoom(ex.id, st.W / st.H);
-    R.draw({ yaw: st.yaw, pitch: st.pitch, cx: c.cx, cy: c.cy, cz: c.cz, zoom, prop: ex.props ? ex.id : null, shadow: ex.shadow || [0, -70, 300] });
+    // line: Konturlinien mit der Auflösung mitwachsen lassen, damit sie auf dichten Bildschirmen nicht zu dünn werden
+    R.draw({ yaw: st.yaw, pitch: st.pitch, cx: c.cx, cy: c.cy, cz: c.cz, zoom, prop: ex.props ? ex.id : null, shadow: ex.shadow || [0, -70, 300], line: st.lineK * Math.max(1, st.dpr / 2) });
   }
 
   // Zeichenfläche an die Größe des Platzhalters anpassen; false, solange sie keine Größe hat
@@ -246,7 +248,8 @@ function makePlayer(F, model) {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (w < 2 || h < 2) return false;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2) * st.quality;
+    const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR) * st.quality;
+    st.dpr = dpr;
     const W = Math.round(w * dpr);
     const H = Math.round(h * dpr);
     if (W !== st.W || H !== st.H) {
@@ -269,12 +272,24 @@ function makePlayer(F, model) {
       const dt = t - st.last;
       if (dt < FRAME_MS - 4) return kick(); // dieses Bild auslassen
       st.phase = (st.phase + Math.min(dt, 100) / REP_MS) % 1;
-      // Auflösung senken, wenn das Gerät dauerhaft nicht einmal 20 Bilder je Sekunde schafft
-      if (dt > 50) st.slow++;
-      else st.slow = Math.max(0, st.slow - 1);
+      // Auflösung senken, wenn das Gerät dauerhaft nicht einmal 20 Bilder je Sekunde schafft ...
+      if (dt > 50) {
+        st.slow++;
+        st.fast = 0;
+      } else {
+        st.slow = Math.max(0, st.slow - 1);
+        st.fast++;
+      }
       if (st.slow > 24 && st.quality > 0.5) {
         st.quality = Math.max(0.5, st.quality * 0.8);
         st.slow = 0;
+      } else if (st.fast > 300 && st.quality < 1 && st.ups < 2) {
+        // ... und wieder anheben, wenn es danach rund 10 Sekunden flüssig lief (z. B. nach einem Ruckeln beim Start).
+        // Höchstens zweimal, damit die Auflösung auf schwachen Geräten nicht hin- und herspringt.
+        const q = st.quality / 0.8;
+        st.quality = q > 0.99 ? 1 : q;
+        st.fast = 0;
+        st.ups++;
       }
     }
     st.last = t;

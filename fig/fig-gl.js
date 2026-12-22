@@ -297,7 +297,7 @@
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tc); gl.uniform1i(pq.u.uCol, 0);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, td); gl.uniform1i(pq.u.uDep, 1);
       var pxmm = (f / DIST) * (H / 2);
-      gl.uniform2f(pq.u.uPx, 1 / W, 1 / H); gl.uniform1f(pq.u.uAo, pxmm); gl.uniform1f(pq.u.uLn, Math.min(1.5, Math.max(1.0, 1.2 * pxmm)));
+      gl.uniform2f(pq.u.uPx, 1 / W, 1 / H); gl.uniform1f(pq.u.uAo, pxmm); gl.uniform1f(pq.u.uLn, Math.min(1.5 * (st.line || 1), Math.max(1.0, 1.2 * pxmm)));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
     }
