@@ -118,6 +118,146 @@
     kneeraise: g(
       ['An die Stange hängen, Griff schulterbreit', 'Schultern aktiv, nicht durchhängen', 'Beine geschlossen, Körper ruhig'],
       ['Knie Richtung Brust ziehen', 'Becken dabei nach oben einrollen', 'Oben kurz halten', 'Langsam ablassen, ohne zu pendeln'],
-      ['Schwung holen und pendeln', 'Nur die Beine heben, ohne das Becken einzurollen', 'Beine fallen lassen'])
+      ['Schwung holen und pendeln', 'Nur die Beine heben, ohne das Becken einzurollen', 'Beine fallen lassen']),
+    benchdb: g(
+      ['Bank flach, Füße fest auf dem Boden', 'Hanteln über die Oberschenkel in Position bringen', 'Schulterblätter nach hinten unten ziehen'],
+      ['Hanteln neben der Brust ablassen', 'Ellbogen etwa 45–60° vom Körper', 'Handgelenke gerade über den Ellbogen', 'Oben über den Schultern zusammenführen'],
+      ['Hanteln oben zusammenschlagen', 'Tiefer absenken, als die Schulter mitmacht', 'Gesäß von der Bank heben']),
+    inclbar: g(
+      ['Bank auf etwa 30° stellen, Füße fest am Boden', 'Schulterblätter nach hinten unten ziehen', 'Stange etwas weiter als schulterbreit greifen'],
+      ['Stange zur oberen Brust senken', 'Ellbogen etwa 45–60° vom Körper', 'Senkrecht über die Schultern drücken'],
+      ['Stange von der Brust abfedern lassen', 'Gesäß abheben, ins Hohlkreuz drücken', 'Ohne Sicherung oder Helfer ans Limit gehen']),
+    pecdeck: g(
+      ['Sitz so einstellen, dass die Griffe auf Brusthöhe sind', 'Rücken und Kopf an die Lehne', 'Schulterblätter nach hinten unten ziehen'],
+      ['Arme im Bogen vor der Brust zusammenführen', 'Ellbogen bleiben leicht gebeugt', 'Vorn kurz halten, langsam öffnen'],
+      ['Weiter öffnen, als die Schulter mitmacht', 'Schultern nach vorn rollen', 'Gewicht hinten aufschlagen lassen']),
+    dips: g(
+      ['Im Stütz starten, Arme gestreckt', 'Schultern tief, weg von den Ohren', 'Oberkörper leicht nach vorn neigen'],
+      ['Langsam senken, bis die Oberarme etwa waagerecht sind', 'Ellbogen zeigen nach hinten, leicht außen', 'Kontrolliert hochdrücken'],
+      ['Tiefer gehen, als die Schulter mitmacht', 'Mit den Beinen Schwung holen', 'Schultern zu den Ohren hochziehen']),
+    pushup: g(
+      ['Hände etwas weiter als schulterbreit aufsetzen', 'Körper von Kopf bis Ferse in einer Linie', 'Bauch und Gesäß anspannen'],
+      ['Brust bis knapp über den Boden senken', 'Ellbogen etwa 45–60° vom Körper', 'Hände bleiben unter den Schultern'],
+      ['Hüfte durchhängen lassen', 'Gesäß nach oben schieben', 'Kopf nach unten fallen lassen']),
+    bentrow: g(
+      ['Füße hüftbreit, Knie leicht gebeugt', 'Oberkörper aus der Hüfte weit nach vorn neigen', 'Rücken gerade, Bauch anspannen'],
+      ['Stange zum unteren Bauch ziehen', 'Ellbogen nach hinten oben führen', 'Oben Schulterblätter zusammenziehen', 'Langsam ablassen, Oberkörper bleibt ruhig'],
+      ['Rücken rund machen', 'Mit dem Oberkörper Schwung holen', 'Kopf in den Nacken legen']),
+    onerow: g(
+      ['Knie und Hand einer Seite auf der Bank abstützen', 'Rücken gerade, fast waagerecht', 'Hantel hängt senkrecht unter der Schulter'],
+      ['Hantel Richtung Hüfte ziehen', 'Ellbogen eng am Körper nach oben führen', 'Langsam ablassen, Arm fast strecken'],
+      ['Oberkörper mit aufdrehen', 'Hantel hochreißen', 'Rücken rund machen']),
+    deadlift: g(
+      ['Stange über der Fußmitte, Füße hüftbreit', 'Stange außerhalb der Knie greifen', 'Rücken gerade, Brust raus, Bauch fest anspannen'],
+      ['Boden mit den Beinen wegdrücken', 'Stange dicht am Körper führen', 'Hüfte und Schultern gleichzeitig heben', 'Oben aufrecht stehen, kontrolliert absetzen'],
+      ['Mit rundem Rücken heben', 'Stange vom Boden reißen', 'Sich oben nach hinten lehnen', 'Stange vom Körper weg führen']),
+    pullover: g(
+      ['Seilzug hoch einstellen, einen Schritt zurück', 'Oberkörper leicht nach vorn neigen', 'Arme fast gestreckt, Ellbogen leicht gebeugt'],
+      ['Stange im Bogen zu den Oberschenkeln ziehen', 'Bewegung kommt aus der Schulter', 'Unten kurz halten, langsam zurück'],
+      ['Ellbogen beugen und strecken', 'Mit dem Oberkörper wippen', 'Schultern zu den Ohren hochziehen']),
+    hyper: g(
+      ['Polster knapp unter der Hüfte einstellen', 'Füße fest gegen die Platte, Beine gestreckt', 'Arme vor der Brust kreuzen'],
+      ['Langsam aus der Hüfte nach unten beugen', 'Hochkommen, bis der Körper eine Linie bildet', 'Gesäß oben anspannen'],
+      ['Oben ins Hohlkreuz überstrecken', 'Mit Schwung nach oben kommen', 'Sich unten fallen lassen']),
+    shmach: g(
+      ['Sitz so einstellen, dass die Griffe auf Schulterhöhe sind', 'Rücken an die Lehne, Füße fest am Boden', 'Bauch anspannen'],
+      ['Griffe gerade nach oben drücken', 'Arme fast strecken, nicht einrasten', 'Langsam bis auf Schulterhöhe senken'],
+      ['Ins Hohlkreuz drücken', 'Schultern zu den Ohren hochziehen', 'Gewicht unten aufschlagen lassen']),
+    shbar: g(
+      ['Stange auf Höhe des Schlüsselbeins, etwas weiter als schulterbreit', 'Füße hüftbreit, Bauch und Gesäß anspannen', 'Unterarme senkrecht unter der Stange'],
+      ['Stange dicht am Gesicht vorbei nach oben drücken', 'Oben steht die Stange über den Schultern', 'Kontrolliert zum Schlüsselbein senken'],
+      ['Ins Hohlkreuz gehen', 'Aus den Beinen Schwung holen', 'Stange vor dem Körper weit nach vorn drücken']),
+    latmach: g(
+      ['Sitz so einstellen, dass die Schultern auf Höhe der Drehachse sind', 'Polster liegen außen an den Oberarmen', 'Rücken an die Lehne, Schultern unten'],
+      ['Mit den Ellbogen nach außen drücken', 'Bis etwa Schulterhöhe heben', 'Oben kurz halten, langsam senken'],
+      ['Schultern zu den Ohren hochziehen', 'Mit Schwung nach oben reißen', 'Gewicht unten aufschlagen lassen']),
+    revpec: g(
+      ['Brust an das Polster, Griffe auf Schulterhöhe', 'Ellbogen leicht gebeugt', 'Schultern unten halten'],
+      ['Arme im Bogen nach außen hinten führen', 'Bewegung kommt aus der hinteren Schulter', 'Hinten kurz halten, langsam zurück'],
+      ['Brust vom Polster lösen', 'Schultern zu den Ohren hochziehen', 'Mit Schwung arbeiten']),
+    szcurl: g(
+      ['Aufrecht stehen, Füße hüftbreit', 'SZ-Stange an den schrägen Griffflächen fassen', 'Ellbogen seitlich am Körper'],
+      ['Nur die Unterarme bewegen sich', 'Oben den Bizeps kurz anspannen', 'Langsam ablassen, Arme fast strecken'],
+      ['Mit dem Oberkörper Schwung holen', 'Ellbogen weit nach vorn schieben', 'Handgelenke abknicken']),
+    scott: g(
+      ['Sitz so einstellen, dass die Achseln am Polster anliegen', 'Oberarme liegen ganz auf dem Polster', 'Griffe im Untergriff fassen'],
+      ['Unterarme ruhig nach oben beugen', 'Oberarme bleiben auf dem Polster', 'Langsam ablassen, Arme fast strecken'],
+      ['Arme unten ruckartig durchstrecken', 'Schultern hochziehen', 'Gesäß vom Sitz heben']),
+    inclcurl: g(
+      ['Bank auf etwa 50–60° stellen', 'Rücken und Kopf anlehnen', 'Arme hängen senkrecht nach unten'],
+      ['Oberarme bleiben senkrecht', 'Hanteln zur Schulter beugen', 'Langsam bis in die Dehnung ablassen'],
+      ['Ellbogen nach vorn mitnehmen', 'Schultern nach vorn rollen', 'Mit Schwung starten']),
+    pushrope: g(
+      ['Seilzug hoch einstellen, leicht nach vorn neigen', 'Ellbogen eng am Körper', 'Seil mit neutralem Griff fassen'],
+      ['Seil nach unten drücken und unten leicht auseinanderziehen', 'Nur die Unterarme bewegen sich', 'Arme ganz strecken, langsam zurück'],
+      ['Ellbogen nach vorn wandern lassen', 'Mit dem Körpergewicht drücken', 'Schultern hochziehen']),
+    pushbar: g(
+      ['Seilzug hoch einstellen, leicht nach vorn neigen', 'Stange etwa schulterbreit im Obergriff fassen', 'Ellbogen eng am Körper'],
+      ['Stange bis zu den Oberschenkeln drücken', 'Ellbogen bleiben an ihrem Platz', 'Langsam bis etwa Brusthöhe zurück'],
+      ['Ellbogen nach außen spreizen', 'Mit dem Körpergewicht drücken', 'Handgelenke abknicken']),
+    french: g(
+      ['Flach auf die Bank legen, Füße fest am Boden', 'SZ-Stange eng an den schrägen Griffflächen fassen', 'Arme über den Schultern strecken'],
+      ['Stange langsam Richtung Stirn oder dahinter senken', 'Oberarme bleiben ruhig', 'Ellbogen zeigen nach oben, nicht nach außen'],
+      ['Stange schnell Richtung Gesicht fallen lassen', 'Ellbogen weit nach außen spreizen', 'Ohne Helfer ans Limit gehen']),
+    closebench: g(
+      ['Stange etwa schulterbreit greifen', 'Schulterblätter nach hinten unten ziehen', 'Füße fest auf dem Boden'],
+      ['Stange zur unteren Brust senken', 'Ellbogen eng am Körper führen', 'Oben die Arme strecken'],
+      ['Sehr eng greifen, das belastet die Handgelenke', 'Stange von der Brust abfedern lassen', 'Ohne Sicherung oder Helfer ans Limit gehen']),
+    legext: g(
+      ['Kniegelenk auf Höhe der Drehachse einstellen', 'Polster liegt knapp über dem Fußgelenk', 'Rücken an die Lehne, Griffe festhalten'],
+      ['Beine ruhig nach oben strecken', 'Oben kurz halten', 'Langsam ablassen'],
+      ['Gewicht mit Schwung hochreißen', 'Gesäß vom Sitz heben', 'Gewicht unten aufschlagen lassen']),
+    bulgarian: g(
+      ['Hinteren Fuß auf der Bank ablegen', 'Vorderen Fuß weit genug nach vorn stellen', 'Hanteln seitlich hängen lassen'],
+      ['Senkrecht nach unten gehen', 'Vorderes Knie zeigt in Richtung der Zehen', 'Über den ganzen vorderen Fuß hochdrücken'],
+      ['Vorderes Knie nach innen fallen lassen', 'Mit dem hinteren Bein abdrücken', 'Vordere Ferse abheben']),
+    lunge: g(
+      ['Aufrecht stehen, Hanteln seitlich', 'Bauch anspannen', 'Genug Platz nach vorn lassen'],
+      ['Großen Schritt nach vorn machen', 'Hinteres Knie bis knapp über den Boden senken', 'Vorderes Knie zeigt in Richtung der Zehen', 'Über die vordere Ferse zurückdrücken'],
+      ['Vorderes Knie nach innen fallen lassen', 'Hinteres Knie auf den Boden schlagen', 'Oberkörper nach vorn fallen lassen']),
+    goblet: g(
+      ['Hantel senkrecht vor der Brust halten', 'Füße etwa schulterbreit, Zehen leicht nach außen', 'Ellbogen zeigen nach unten'],
+      ['Zwischen die Beine nach unten setzen', 'Knie folgen den Zehen', 'Oberkörper bleibt aufrecht', 'Über den ganzen Fuß hochdrücken'],
+      ['Knie nach innen fallen lassen', 'Fersen abheben', 'Rücken rund machen']),
+    frontsquat: g(
+      ['Stange liegt vorn auf den Schultern, nicht in den Händen', 'Ellbogen hoch nach vorn', 'Füße etwa schulterbreit, Zehen leicht nach außen'],
+      ['Oberkörper möglichst aufrecht halten', 'Ellbogen bleiben die ganze Zeit oben', 'Knie folgen den Zehen', 'Über den ganzen Fuß hochdrücken'],
+      ['Ellbogen fallen lassen', 'Rücken rund machen', 'Fersen abheben', 'Ohne Sicherung ans Limit gehen']),
+    lyingcurl: g(
+      ['Kniegelenk auf Höhe der Drehachse einstellen', 'Polster liegt knapp über der Ferse', 'Hüfte flach auf die Bank drücken'],
+      ['Fersen Richtung Gesäß ziehen', 'Hüfte bleibt auf dem Polster', 'Langsam ablassen, Beine fast strecken'],
+      ['Gesäß anheben', 'Mit Schwung ziehen', 'Gewicht unten aufschlagen lassen']),
+    rdldb: g(
+      ['Füße hüftbreit, Knie leicht gebeugt', 'Hanteln vor den Oberschenkeln halten', 'Rücken gerade, Schultern hinten'],
+      ['Gesäß weit nach hinten schieben', 'Hanteln dicht an den Beinen führen', 'Senken, bis die Rückseite spannt', 'Über die Hüfte wieder aufrichten'],
+      ['Rücken rund machen', 'Knie immer weiter beugen', 'Hanteln vom Körper weg führen']),
+    hipthrust: g(
+      ['Schulterblätter auf der Bankkante ablegen', 'Stange mit Polster in der Hüftbeuge', 'Füße so, dass oben die Schienbeine senkrecht stehen'],
+      ['Hüfte nach oben drücken, bis der Rumpf waagerecht ist', 'Oben Gesäß fest anspannen', 'Kinn leicht zur Brust, Blick nach vorn'],
+      ['Oben ins Hohlkreuz überstrecken', 'Über die Zehen drücken', 'Stange ohne Polster auf die Hüfte legen']),
+    abduct: g(
+      ['Rücken an die Lehne, Griffe festhalten', 'Polster liegen außen an den Knien', 'Füße auf den Stützen'],
+      ['Knie ruhig nach außen drücken', 'Außen kurz halten', 'Langsam zurück, Spannung halten'],
+      ['Mit Schwung arbeiten', 'Gewicht zurückknallen lassen', 'Oberkörper mitbewegen']),
+    kickback: g(
+      ['Schlaufe am Fußgelenk, Seilzug ganz unten', 'Am Gerät festhalten, leicht nach vorn neigen', 'Standbein leicht gebeugt'],
+      ['Bein aus der Hüfte nach hinten strecken', 'Hinten Gesäß kurz anspannen', 'Langsam nach vorn zurück'],
+      ['Ins Hohlkreuz gehen', 'Becken aufdrehen', 'Bein mit Schwung nach hinten werfen']),
+    seatcalf: g(
+      ['Fußballen auf die Kante, Fersen frei', 'Polster liegt knapp hinter den Knien auf den Oberschenkeln', 'Aufrecht sitzen'],
+      ['Fersen so hoch wie möglich drücken', 'Oben kurz halten', 'Fersen langsam bis in die Dehnung senken'],
+      ['Unten wippen', 'Nur kleine Bewegungen machen', 'Mit den Armen am Polster mitziehen']),
+    presscalf: g(
+      ['Fußballen auf den unteren Rand der Platte', 'Beine fast gestreckt, Knie nicht einrasten', 'Sicherung der Beinpresse eingerastet lassen, wenn möglich'],
+      ['Platte nur mit den Fußballen wegdrücken', 'Vorn kurz halten', 'Langsam bis in die Dehnung zurück'],
+      ['Knie ganz durchdrücken', 'Mit den Füßen abrutschen: nur trockene, feste Schuhe', 'Unten wippen']),
+    crunchmach: g(
+      ['Sitz so einstellen, dass die Drehachse auf Bauchhöhe liegt', 'Griffe locker neben dem Kopf fassen', 'Füße fest abstellen'],
+      ['Brustkorb Richtung Becken einrollen', 'Ausatmen beim Einrollen', 'Langsam zurück, Spannung halten'],
+      ['Mit den Armen ziehen', 'Nur aus der Hüfte beugen', 'Mit Schwung arbeiten']),
+    legraise: g(
+      ['Flach auf den Rücken legen, Arme neben dem Körper', 'Unteren Rücken auf die Matte drücken', 'Beine fast gestreckt'],
+      ['Beine langsam nach oben heben', 'Unterer Rücken bleibt am Boden', 'Nur so tief senken, wie der Rücken unten bleibt'],
+      ['Ins Hohlkreuz fallen', 'Beine fallen lassen', 'Mit Schwung arbeiten'])
   };
 })();

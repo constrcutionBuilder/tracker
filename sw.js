@@ -9,7 +9,8 @@ const CACHE = 'tracker-v13';
 const FIG_CACHE = 'tracker-fig-v1';
 const isFigModel = (url) => url.origin === self.location.origin && /\/fig\/figur-[^/]+\.bin$/.test(url.pathname);
 // Kennungen der Übungen: zu jeder gibt es ein Vorschaubild fig/thumbs/<Kennung>.webp
-const FIG_IDS = 'bench latpull incline row lateral curl crunch squat hack rdl legpress legcurl calf wheel inclmach fly lat1 revfly face latcable hammer pullup latclose chestpress chestrow press triceps cablecurl kneeraise'.split(' ');
+const FIG_IDS = ('bench latpull incline row lateral curl crunch squat hack rdl legpress legcurl calf wheel inclmach fly lat1 revfly face latcable hammer pullup latclose chestpress chestrow press triceps cablecurl kneeraise '
+  + 'benchdb inclbar pecdeck dips pushup bentrow onerow deadlift pullover hyper shmach shbar latmach revpec szcurl scott inclcurl pushrope pushbar french closebench legext bulgarian lunge goblet frontsquat lyingcurl rdldb hipthrust abduct kickback seatcalf presscalf crunchmach legraise').split(' ');
 const ASSETS = [
   './',
   'index.html',

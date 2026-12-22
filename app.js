@@ -1406,7 +1406,7 @@ function openLibrary(pick) {
     document.querySelectorAll('#sheet .chip').forEach((c) => c.classList.toggle('on', c.dataset.g === g));
   };
   openSheet({
-    html: () => `<h3>Übungsbibliothek</h3><p class="mut">${libAll().length} Übungen, ${libAll().filter((x) => figFor(x.name)).length} davon mit 3D-Figur und Anleitung</p>
+    html: () => `<h3>Übungsbibliothek</h3><p class="mut">${LIB.length} Übungen mit 3D-Figur und Anleitung${S.lib.own.length ? `, ${S.lib.own.length} eigene` : ''}</p>
       <input id="libQ" type="search" placeholder="Suchen" autocomplete="off" data-in="q" aria-label="Übung suchen">
       <div class="chips">${['', ...GROUPS].map((x) => `<button class="chip" data-act="grp" data-g="${x}">${x || 'Alle'}</button>`).join('')}</div>
       <div class="lib-list">${libAll().slice().sort((a, b) => GROUPS.indexOf(a.g) - GROUPS.indexOf(b.g)).map((x) => libRow(x, 'item')).join('')}</div>

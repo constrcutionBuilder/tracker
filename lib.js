@@ -11,7 +11,7 @@ const e = (name, g, h, o) => ({ name, g, h: h ? h.split(' ') : [], ...o });
 const kh = { kh: true }, bw = { bw: true }, ps = { ps: true }, warm = { warm: true }, lh = { warm: true, lh: true };
 
 export const LIB = [
-  // mit Figur und Anleitung (Namen genau wie in figur.js)
+  // Alle Übungen haben Figur und Anleitung; die Namen stehen genauso in figur.js
   e('Bankdrücken (Langhantel)', 'Brust', 'Schultern Trizeps', lh),
   e('Schrägbankdrücken KH (30°)', 'Brust', 'Schultern Trizeps', { ...kh, ...warm }),
   e('Schrägbank-Brustpresse (Maschine)', 'Brust', 'Schultern Trizeps'),
@@ -41,7 +41,6 @@ export const LIB = [
   e('Cable Crunch', 'Bauch', ''),
   e('Ab-Wheel', 'Bauch', '', bw),
   e('Hanging Knee Raises', 'Bauch', '', bw),
-  // noch ohne Figur
   e('Bankdrücken KH', 'Brust', 'Schultern Trizeps', { ...kh, ...warm }),
   e('Schrägbankdrücken (Langhantel)', 'Brust', 'Schultern Trizeps', lh),
   e('Butterfly (Maschine)', 'Brust', 'Schultern'),
