@@ -6,10 +6,11 @@ import {
 import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
 import { buildPdf } from './pdf.js';
 import { GROUPS, LIB, libKey, libFind, stepOf, suggestWeight, warmups } from './lib.js';
+import { parseTime, pace, paceText, cleanRun, runPrompt, parseRun } from './run.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -292,10 +293,11 @@ function buildCheckinText(ws) {
         .map((r) => {
           const k = r.images.length;
           const shots = k ? `${k} Screenshot${k === 1 ? '' : 's'} angehängt` : 'keine Screenshots';
-          return `${wdName(r.date)} ${dm(r.date)} – Gefühl ${r.feel ? `${r.feel}/10` : '–'} – ${r.note || 'keine Notiz'} (${shots})`;
+          return `${wdName(r.date)} ${dm(r.date)}${runText(r) ? ` – ${runText(r)}` : ''} – Gefühl ${r.feel ? `${r.feel}/10` : '–'} – ${r.note || 'keine Notiz'} (${shots})`;
         })
         .join(' | ') || 'keine'),
   );
+  if (runs.some((r) => r.km)) L.push(`Laufkilometer: ${fmt(sumKm(runs))} km`);
 
   L.push('Gym:');
   const wos = weekWorkouts(ws).filter((w) => w.sets.length);
@@ -833,24 +835,19 @@ function exCard(i) {
         </figure>`
       : `<div class="ex-animrow"><button class="link" data-act="toggleAnim">▶ Ausführung zeigen</button>${guideBtn}</div>`;
 
+  // Reihenfolge: oben alles, was man für den nächsten Satz braucht, darunter Verlauf, Notiz, Hinweis und Figur
   return `<section class="ex open ${complete ? 'complete' : ''}" id="ex${i}">${head}
     <div class="ex-body">
-      ${anim}
-      <div class="ex-spec"><span>Vorgabe</span>${esc(specText(ex))}</div>
       ${swapped ? `<div class="ex-swapnote">Heute statt: ${esc(wo.unit.uebungen[i].name)}</div>` : ''}
       <div class="ex-lastrow">
+        <div class="ex-spec"><span>Vorgabe</span>${esc(specText(ex))}</div>
         <div class="ex-last"><span>Letztes Mal${last ? ` (${dm(last.w.date)})` : ''}</span>${last ? esc(fmtSets(last.sets, ex) + fmtRir(last.sets)) : 'noch kein Eintrag'}</div>
-        ${last || k ? `<button class="link" data-act="history" data-i="${i}">Verlauf</button>` : ''}
       </div>
       ${wo.finished || !last ? '' : adviceHtml(ex, last.sets)}
       ${note ? `<button class="ex-note" data-act="exNote" data-i="${i}"><span>Notiz</span>${esc(note)}</button>` : ''}
-      <div class="ex-links">
-        ${note ? '' : `<button class="link" data-act="exNote" data-i="${i}">+ Notiz</button>`}
-        ${lib && lib.warm && !k && !wo.finished ? `<button class="link" data-act="warmup" data-i="${i}">Aufwärmsätze</button>` : ''}
-      </div>
-      ${ex.hinweis ? `<p class="note">${esc(ex.hinweis)}</p>` : ''}
       ${setRows ? `<div class="sets">${setRows}</div>` : ''}
       <div class="entry">
+        <div class="fld2">
         <div class="fld"><label for="w${i}">${wLabel}</label>
           <div class="stp"><button data-act="step" data-f="weight" data-d="-1" data-i="${i}" aria-label="Weniger Gewicht">−</button>
           <input id="w${i}" inputmode="decimal" autocomplete="off" value="${esc(e.weight)}" placeholder="${ex.koerpergewicht ? '0' : 'kg'}" data-in="entry" data-f="weight" data-i="${i}">
@@ -859,10 +856,18 @@ function exCard(i) {
           <div class="stp"><button data-act="step" data-f="reps" data-d="-1" data-i="${i}" aria-label="Weniger Wiederholungen">−</button>
           <input id="r${i}" inputmode="numeric" autocomplete="off" value="${esc(e.reps)}" placeholder="${repsDefault(i)}" data-in="entry" data-f="reps" data-i="${i}">
           <button data-act="step" data-f="reps" data-d="1" data-i="${i}" aria-label="Mehr Wiederholungen">+</button></div></div>
+        </div>
         <div class="rir"><button class="rir-q" data-act="rirHelp" data-i="${i}" aria-label="Was bedeutet RIR?"><span>RIR<i>?</i></span><small>optional</small></button>${rirButtons(e.rir, 'rir', i)}</div>
         <button class="btn primary big" data-act="logSet" data-i="${i}">${k < ex.saetze ? `Satz ${k + 1} eintragen` : 'Zusatzsatz eintragen'}</button>
       </div>
-      <button class="link" data-act="swap" data-i="${i}">⇄ Übung tauschen</button>
+      <div class="ex-links">
+        ${last || k ? `<button class="link" data-act="history" data-i="${i}">Verlauf</button>` : ''}
+        ${note ? '' : `<button class="link" data-act="exNote" data-i="${i}">+ Notiz</button>`}
+        ${lib && lib.warm && !k && !wo.finished ? `<button class="link" data-act="warmup" data-i="${i}">Aufwärmsätze</button>` : ''}
+        <button class="link" data-act="swap" data-i="${i}">⇄ Übung tauschen</button>
+      </div>
+      ${ex.hinweis ? `<p class="note">${esc(ex.hinweis)}</p>` : ''}
+      ${anim}
     </div></section>`;
 }
 
@@ -1095,14 +1100,15 @@ function histChart(title, dates, vals, o) {
   const P = vals.map((v, k) => [px[k], py(v)]);
   const z = n - 1;
   const all = vals.map((_, k) => k);
-  const vt = vals.map((v) => fmt(v) + o.unit);
+  const ft = o.fmt || fmt; // Zahl -> Text (Pace: Minuten und Sekunden)
+  const vt = vals.map((v) => ft(v) + o.unit);
   const dt = dates.map(dmy);
   // Werte: zuletzt, zuerst, dann die Einheiten, in denen sich etwas geändert hat, dann der Rest
   const vk = dense ? [] : pickLabels(px, vt, [z, 0, ...all.filter((k) => k && vals[k] !== vals[k - 1]), ...all], 6.6);
   const dk = pickLabels(px, dt, [z, 0, ...all], 6.2);
   return `<figure class="hist-fig"><figcaption>${esc(title)}</figcaption>
     <svg class="hist-svg${dense ? ' dense' : ''}" viewBox="0 0 ${HIST_W} ${H}" role="img" ${live ? 'tabindex="0"' : ''} aria-label="${esc(o.a11y)}" data-xs="${px.join(',')}">
-      ${ticks.map((t) => `<line class="hist-grid" x1="${L}" x2="${HIST_W - 4}" y1="${py(t)}" y2="${py(t)}"/><text class="hist-tick y" x="${L - 7}" y="${py(t) + 4}" text-anchor="end">${fmt(t)}</text>`).join('')}
+      ${ticks.map((t) => `<line class="hist-grid" x1="${L}" x2="${HIST_W - 4}" y1="${py(t)}" y2="${py(t)}"/><text class="hist-tick y" x="${L - 7}" y="${py(t) + 4}" text-anchor="end">${ft(t)}</text>`).join('')}
       <path class="hist-axis" d="M${L} ${T - 12}V${H - B}H${HIST_W - 4}"/>
       ${(dense ? dk : all).map((k) => `<line class="hist-axis" x1="${px[k]}" x2="${px[k]}" y1="${H - B}" y2="${H - B + 5}"/>`).join('')}
       ${dk.map((k) => `<text class="hist-tick x" x="${px[k]}" y="${H - 8}" text-anchor="middle">${esc(dt[k])}</text>`).join('')}
@@ -1249,7 +1255,7 @@ function histSelect(k) {
   const h = sheetCtx && sheetCtx.hist;
   if (!h || k < 0 || k >= h.n || k === h.sel) return;
   h.sel = k;
-  for (const svg of document.querySelectorAll('#sheet .hist-svg')) {
+  for (const svg of document.querySelectorAll('#sheet .hist-svg[tabindex]')) {
     const x = svg.dataset.xs.split(',')[k];
     const cross = svg.querySelector('.hist-cross');
     cross.setAttribute('x1', x);
@@ -1265,7 +1271,7 @@ function histSelect(k) {
 
 // Tippen, Ziehen oder Zeigen über einer Kurve wählt die nächstgelegene Einheit; Pfeiltasten gehen eine weiter
 function histPoint(e) {
-  const svg = sheetCtx && sheetCtx.hist && e.target.closest ? e.target.closest('.hist-svg') : null;
+  const svg = sheetCtx && sheetCtx.hist && e.target.closest ? e.target.closest('.hist-svg[tabindex]') : null;
   if (!svg) return;
   const r = svg.getBoundingClientRect();
   const x = ((e.clientX - r.left) / r.width) * HIST_W;
@@ -1636,15 +1642,66 @@ function viewRuns() {
       </div>`;
     })
     .join('');
-  return `${readyBanner()}${strip}${rows}<button class="btn primary big" data-act="addRun">Lauf hinzufügen</button>`;
+  return `${readyBanner()}${strip}${rows}<button class="btn primary big" data-act="addRun">Lauf hinzufügen</button>${kmCard()}`;
 }
 
 function runCard(r) {
   const k = r.images.length;
   return `<button class="run" data-act="editRun" data-id="${r.id}">
     ${k ? `<div class="thumbs">${r.images.map(thumbHtml).join('')}</div>` : ''}
-    <div class="run-meta">${r.feel ? `<span class="pill">Gefühl ${r.feel}/10</span>` : ''}<span>${k} Screenshot${k === 1 ? '' : 's'}</span><span class="edit">Bearbeiten</span></div>
+    ${r.km || r.sec
+      ? `<div class="run-num">${[[r.km ? fmt(r.km) : '', 'km'], [r.sec ? mmss(r.sec) : '', r.sec >= 3600 ? 'Std.' : 'Min.'], [pace(r) ? mmss(pace(r)) : '', 'min/km'], [r.hr || '', 'Ø Puls']].filter((x) => x[0]).map(([v, l]) => `<span><b>${v}</b><small>${l}</small></span>`).join('')}</div>`
+      : ''}
+    <div class="run-meta">${r.feel ? `<span class="pill">Gefühl ${r.feel}/10</span>` : ''}${k ? `<span>${k} Screenshot${k === 1 ? '' : 's'}</span>` : ''}<span class="edit">Bearbeiten</span></div>
     ${r.note ? `<p>${esc(r.note)}</p>` : ''}</button>`;
+}
+
+// "5,2 km in 31:20 (6:02 min/km), Puls Ø 145, max. 160"; leer, wenn keine Zahlen eingetragen sind
+function runText(r) {
+  const p = pace(r);
+  const a = [r.km ? `${fmt(r.km)} km` : '', r.sec ? `${mmss(r.sec)}${r.sec >= 3600 ? ' Std.' : ' min'}` : ''].filter(Boolean).join(' in ') + (p ? ` (${paceText(p)})` : '');
+  const h = [r.hr ? `Ø ${r.hr}` : '', r.hrMax ? `max. ${r.hrMax}` : ''].filter(Boolean).join(', ');
+  return [a, h ? `Puls ${h}` : ''].filter(Boolean).join(', ');
+}
+const sumKm = (runs) => Math.round(runs.reduce((a, r) => a + (r.km || 0), 0) * 100) / 100;
+
+// Wochenkilometer: Diagramm der letzten acht Wochen (ab der ersten mit Kilometern)
+function kmCard() {
+  const first = S.runs.filter((r) => r.km && r.date <= today()).map((r) => r.date).sort()[0];
+  if (!first) return '';
+  const now = mondayOf(today());
+  const weeks = Array.from({ length: 8 }, (_, k) => addDays(now, -7 * (7 - k))).filter((w) => w >= mondayOf(first));
+  const vals = weeks.map((w) => sumKm(weekRuns(w)));
+  const n = vals.length;
+  return `<button class="spark-b" data-act="runHist"><span class="spark-n">Kilometer pro Woche</span>
+    <span class="spark-row"><span><b>${fmt(vals[n - 1])} km</b> <small>diese Woche</small></span><small>${n > 1 ? `Vorwoche ${fmt(vals[n - 2])} km` : ''}</small></span>
+    ${histChart('Kilometer · Datum = Montag', weeks, vals, { unit: '', minStep: 1, mult: [1, 2, 2.5, 5, 10], a11y: `Kilometer pro Woche: ${vals.map((v, k) => `ab ${dmy(weeks[k])} ${fmt(v)}`).join(', ')}` })}
+    <small class="mut">Antippen zeigt Pace und Puls aller Läufe</small></button>`;
+}
+
+function openRunHist() {
+  const all = S.runs.filter((r) => pace(r)).sort(byDate);
+  const rows = all.slice(-HIST_MAX);
+  const n = rows.length;
+  if (!n) return toast('Dafür braucht mindestens ein Lauf Distanz und Zeit');
+  const read = (k) => `${wdName(rows[k].date)} ${dmy(rows[k].date)} · ${runText(rows[k])}`;
+  const far = S.runs.filter((r) => r.km).reduce((a, r) => (r.km > a.km ? r : a));
+  const fast = all.reduce((a, r) => (pace(r) < pace(a) ? r : a));
+  const tiles = [['Längster Lauf', `${fmt(far.km)} km`, dmy(far.date)], ['Schnellste Pace', mmss(pace(fast)), `${fmt(fast.km)} km · ${dmy(fast.date)}`], ['Gesamt', `${fmt(sumKm(S.runs))} km`, `${S.runs.filter((r) => r.km).length} Läufe`]];
+  const hrs = rows.filter((r) => r.hr);
+  const live = hrs.length === n; // nur dann passen die Punkte beider Kurven zueinander
+  openSheet({
+    hist: { n, sel: n - 1, read },
+    html: () => `<h3>Lauf-Verlauf</h3>
+      <div class="hist-tiles">${tiles.map(([l, v, sub]) => `<div class="hist-tile"><small>${l}</small><b>${esc(v)}</b><span>${esc(sub)}</span></div>`).join('')}</div>
+      <p class="hist-read" id="histRead" aria-live="polite">${esc(read(n - 1))}</p>
+      ${histChart('Pace in min/km · tiefer = schneller', rows.map((r) => r.date), rows.map((r) => Math.round(pace(r))), { sel: n - 1, unit: '', fmt: mmss, minStep: 15, mult: [1.5, 3, 6, 12], a11y: `Pace von ${n} Läufen, zuletzt ${paceText(pace(rows[n - 1]))}` })}
+      ${hrs.length ? histChart('Durchschnittspuls', hrs.map((r) => r.date), hrs.map((r) => r.hr), { sel: live ? n - 1 : null, unit: '', minStep: 5, mult: [1, 2, 5, 10], a11y: `Durchschnittspuls von ${hrs.length} Läufen, zuletzt ${hrs[hrs.length - 1].hr}` }) : ''}
+      <p class="mut small">Gleicher Puls bei schnellerer Pace spricht für bessere Ausdauer. Strecke, Wetter und Schlaf spielen mit hinein.</p>
+      <div class="hist-list runs"><div class="hist-h">Läufe</div>${rows.map((_, k) => n - 1 - k).map((k) => `<div><span>${wdName(rows[k].date)} ${dmy(rows[k].date)}</span><span>${esc(runText(rows[k]))}</span></div>`).join('')}</div>
+      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
+    acts: { cancel: () => closeSheet() },
+  });
 }
 
 function openRunSheet(run, date) {
@@ -1652,9 +1709,43 @@ function openRunSheet(run, date) {
   const d = isNew ? { id: uid(), date: date || today(), feel: null, note: '', images: [] } : clone(run);
   const added = [];
   let busy = false;
+  // Eingaben als Text, damit beim Neuzeichnen nichts verloren geht
+  const f = { km: fmt(d.km), time: d.sec ? mmss(d.sec) : '', hr: d.hr ? String(d.hr) : '', hrMax: d.hrMax ? String(d.hrMax) : '' };
+  let paste = false;
+  let pasted = '';
+  const canRead = !!(navigator.clipboard && navigator.clipboard.readText);
+  const paceLine = () => {
+    const p = pace({ km: num(f.km), sec: parseTime(f.time) });
+    return p ? `Pace: ${paceText(p)}` : f.time.trim() && !parseTime(f.time) ? 'Zeit bitte als Min:Sek, z. B. 35:20 (auch 35,20)' : 'Pace wird aus Distanz und Zeit berechnet';
+  };
+  const take = (text) => {
+    if (!String(text || '').trim()) return toast('Bitte zuerst die Antwort von Claude einfügen');
+    if (isPrompt(text)) return toast('Das ist noch der Prompt. Bitte die Antwort von Claude kopieren.');
+    const r = parseRun(text);
+    if (!r) return toast('Die Antwort war nicht lesbar. Bitte den ganzen Code-Block aus Claude kopieren.');
+    if (r.run === false) return toast('Claude hat auf dem Screenshot keinen Lauf erkannt');
+    if (r.km != null) f.km = fmt(r.km);
+    if (r.sec != null) f.time = mmss(r.sec);
+    if (r.hr != null) f.hr = String(r.hr);
+    if (r.hrMax != null) f.hrMax = String(r.hrMax);
+    paste = false;
+    redrawSheet();
+    toast('Werte übernommen – bitte kurz prüfen');
+  };
   openSheet({
     html: () => `<h3>${isNew ? 'Lauf hinzufügen' : 'Lauf bearbeiten'}</h3>
       <label class="fl">Datum<input type="date" value="${d.date}" data-in="runDate"></label>
+      <div class="grid2">
+        <label class="fl">Distanz (km)<input data-in="rf" data-f="km" inputmode="decimal" autocomplete="off" placeholder="5,2" value="${esc(f.km)}"></label>
+        <label class="fl">Zeit (Min:Sek)<input data-in="rf" data-f="time" inputmode="decimal" autocomplete="off" placeholder="35:20" value="${esc(f.time)}"></label>
+        <label class="fl">Ø Puls<input data-in="rf" data-f="hr" inputmode="numeric" autocomplete="off" placeholder="optional" value="${esc(f.hr)}"></label>
+        <label class="fl">Max. Puls<input data-in="rf" data-f="hrMax" inputmode="numeric" autocomplete="off" placeholder="optional" value="${esc(f.hrMax)}"></label>
+      </div>
+      <p class="mut small" id="runPace">${esc(paceLine())}</p>
+      ${paste
+        ? `<label class="fl">Antwort von Claude<textarea rows="4" data-in="runPaste" placeholder="Antwort hier einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">${esc(pasted)}</textarea></label>
+          <div class="row">${canRead ? '<button class="btn" data-act="fromClip">Aus Zwischenablage</button>' : ''}<button class="btn" data-act="take">Übernehmen</button></div>`
+        : `<div class="row"><a class="btn" href="${esc(claudeUrl(runPrompt()))}" target="_blank" rel="noopener" data-act="toClaude">Screenshot an Claude</a><button class="btn" data-act="paste">Antwort einfügen</button></div>`}
       <div class="fl">Screenshots (Zusammenfassung, Puls, Splits …)
         <div class="thumbs edit">
           ${d.images.map((im) => `<span class="th"><span data-act="viewImg" data-id="${im.id}">${thumbHtml(im)}</span><button data-act="rmImg" data-id="${im.id}" aria-label="Bild entfernen">×</button></span>`).join('')}
@@ -1672,6 +1763,21 @@ function openRunSheet(run, date) {
         <button class="btn big" data-act="cancel">Abbrechen</button>
       </div>`,
     acts: {
+      // Der Link öffnet Claude von selbst; der Prompt kommt zusätzlich in die Zwischenablage
+      toClaude: () => {
+        copyText(runPrompt()).then((ok) => toast(ok ? 'Prompt kopiert – in Claude den Screenshot anhängen' : 'Claude wird geöffnet'));
+        setTimeout(() => { if (sheetCtx && sheetCtx.id === d.id && !paste) { paste = true; redrawSheet(); } }, 500);
+      },
+      paste: () => { paste = true; redrawSheet(); },
+      fromClip: async () => {
+        try {
+          pasted = await navigator.clipboard.readText();
+        } catch {
+          return toast('Kein Zugriff auf die Zwischenablage. Bitte von Hand einfügen.');
+        }
+        take(pasted);
+      },
+      take: () => take(pasted),
       feel: (el) => {
         const v = Number(el.dataset.v);
         d.feel = d.feel === v ? null : v;
@@ -1685,6 +1791,13 @@ function openRunSheet(run, date) {
       save: async () => {
         if (busy) return toast('Bilder werden noch gespeichert …');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return toast('Bitte ein Datum wählen');
+        const v = { km: num(f.km), sec: parseTime(f.time), hr: num(f.hr), hrMax: num(f.hrMax) };
+        const c = cleanRun(v);
+        if (f.km.trim() && c.km == null) return toast('Bitte die Distanz in Kilometern eintragen, z. B. 5,2');
+        if (f.time.trim() && c.sec == null) return toast('Bitte die Zeit als Min:Sek eintragen, z. B. 35:20');
+        if ((f.hr.trim() && c.hr == null) || (f.hrMax.trim() && c.hrMax == null)) return toast('Bitte den Puls prüfen (30 bis 250)');
+        if (c.hr && c.hrMax && c.hr > c.hrMax) return toast('Der Ø Puls ist höher als der maximale Puls');
+        Object.assign(d, c);
         d.note = d.note.trim();
         const old = isNew ? [] : run.images.map((im) => im.id);
         const keep = new Set(d.images.map((im) => im.id));
@@ -1708,6 +1821,8 @@ function openRunSheet(run, date) {
     },
     ins: {
       runDate: (el) => { d.date = el.value; },
+      rf: (el) => { f[el.dataset.f] = el.value; $('#runPace').textContent = paceLine(); },
+      runPaste: (el) => { pasted = el.value; },
       runNote: (el) => { d.note = el.value; },
       runFiles: async (el, type) => {
         if (type !== 'change' || !el.files.length) return;
@@ -2413,7 +2528,7 @@ function cleanBackup(data) {
     .filter(Boolean);
   const runs = sArr(data.runs)
     .filter((r) => r && ID_RE.test(r.id) && DATE_RE.test(r.date))
-    .map((r) => ({ id: r.id, date: r.date, feel: sInt(r.feel, 1, 10), note: sStr(r.note), images: sImgs(r.images) }));
+    .map((r) => ({ id: r.id, date: r.date, ...cleanRun(r), feel: sInt(r.feel, 1, 10), note: sStr(r.note), images: sImgs(r.images) }));
   const days = sArr(data.days)
     .filter((d) => d && DATE_RE.test(d.date))
     .map((d) => ({
@@ -2620,6 +2735,7 @@ const ACT = {
   exNote: (el) => openNote(Number(el.dataset.i)),
   warmup: (el) => openWarmup(Number(el.dataset.i)),
   library: () => openLibrary(null),
+  runHist: () => openRunHist(),
   muscles: () => openMuscles(),
   bodyHist: () => openBodyHist(),
   rirHelp: (el) => openRirHelp(Number(el.dataset.i)),

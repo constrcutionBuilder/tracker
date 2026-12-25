@@ -54,7 +54,7 @@ export const claudeUrl = (prompt) => `https://claude.ai/new?q=${encodeURICompone
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 // Zahl aus der Antwort: 650, "650", "ca. 650 kcal", "45,5 g", "1.200"
-function toNum(v, lo, hi) {
+export function toNum(v, lo, hi) {
   if (typeof v === 'string') {
     const m = v.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.').match(/-?\d+(\.\d+)?/);
     v = m ? Number(m[0]) : NaN;
@@ -82,7 +82,7 @@ function objects(t) {
 
 // Claude soll reines JSON im Code-Block liefern; beim Kopieren kommt manchmal Text drumherum mit.
 // Typografische Anführungszeichen (vom Handy beim Einfügen ersetzt) werden zurückverwandelt.
-function extractJson(text) {
+export function extractJson(text) {
   const t = String(text || '').replace(/[\u201c\u201d\u201e\u201f]/g, '"').trim();
   let first = null;
   for (const s of [t, ...objects(t)]) {
