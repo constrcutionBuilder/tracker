@@ -12,7 +12,7 @@
     curl: { name: 'Bizeps-Curl KH', prim: ['biceps brachii'], sec: ['brachialis', 'brachioradialis'], primText: 'Bizeps', secText: 'Armbeuger (Brachialis), Oberarmspeichenmuskel' },
     crunch: { name: 'Cable Crunch', prim: ['rectus abdominis'], sec: ['external oblique', 'internal oblique'], primText: 'Gerader Bauchmuskel', secText: 'Schräge Bauchmuskeln' },
     squat: { name: 'Kniebeuge (Langhantel)', prim: QUAD.concat(['gluteus maximus']), sec: HAM.concat(ERECT, ['adductor magnus']), primText: 'Quadrizeps, großer Gesäßmuskel', secText: 'Beinbeuger, Rückenstrecker, großer Adduktor' },
-    hack: { name: 'Hackenschmidt', prim: QUAD, sec: ['gluteus maximus', 'adductor magnus'], primText: 'Quadrizeps', secText: 'Großer Gesäßmuskel, großer Adduktor' },
+    hack: { name: 'Hack-Squat (Maschine)', prim: QUAD, sec: ['gluteus maximus', 'adductor magnus'], primText: 'Quadrizeps', secText: 'Großer Gesäßmuskel, großer Adduktor' },
     rdl: { name: 'Rumänisches Kreuzheben', prim: HAM.concat(['gluteus maximus']), sec: ERECT.concat(['adductor magnus']), primText: 'Beinbeuger, großer Gesäßmuskel', secText: 'Rückenstrecker, großer Adduktor' },
     legpress: { name: 'Beinpresse', prim: QUAD.concat(['gluteus maximus']), sec: HAM.concat(['adductor magnus']), primText: 'Quadrizeps, großer Gesäßmuskel', secText: 'Beinbeuger, großer Adduktor' },
     legcurl: { name: 'Beinbeuger sitzend', prim: HAM, sec: ['gastrocnemius', 'gracilis', 'sartorius'], primText: 'Beinbeuger (Oberschenkelrückseite)', secText: 'Zwillingswadenmuskel, Schlankmuskel, Schneidermuskel' },

@@ -30,7 +30,8 @@ const IDS = [
   ['Bizeps-Curl KH', 'curl'],
   ['Cable Crunch', 'crunch'],
   ['Kniebeuge (Langhantel)', 'squat'],
-  ['Hackenschmidt', 'hack'],
+  ['Hack-Squat (Maschine)', 'hack'],
+  ['Hackenschmidt', 'hack'], // früherer Name
   ['Rumänisches Kreuzheben', 'rdl'],
   ['Beinpresse', 'legpress'],
   ['Beinbeuger sitzend', 'legcurl'],

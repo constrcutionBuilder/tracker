@@ -30,10 +30,11 @@ export const DEFAULT_PLAN = {
       name: 'Unterkörper + Bauch',
       kurz: 'UK',
       untertitel: 'Beine/Bauch',
+      hinweis: 'Aufwärmen: 5 min Rad oder Crosstrainer, dann 2 leichte Sätze Hack-Squat. Danach die Übungen in dieser Reihenfolge.',
       tag: 'Di',
       pflicht: true,
       uebungen: [
-        { name: 'Hip Squat (Maschine)', saetze: 3, wdhMin: 6, wdhMax: 10, rir: '2', pauseSek: 150 },
+        { name: 'Hack-Squat (Maschine)', saetze: 3, wdhMin: 6, wdhMax: 10, rir: '2', pauseSek: 150 },
         { name: 'Rückenstrecker 45° mit Gewicht', saetze: 2, wdhMin: 8, wdhMax: 12, rir: '2', pauseSek: 90 },
         { name: 'Beinbeuger liegend', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1', pauseSek: 90, supersatz: 'A' },
         { name: 'Beinstrecker', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1–2', pauseSek: 90, supersatz: 'A' },
@@ -92,14 +93,14 @@ export const DEFAULT_PLAN = {
     },
     {
       ab: '2027-01-04',
-      hinweise: { uk: 'Falls am Sonntag der Schwellentest ansteht: Hip Squat und Beinstrecker mit RIR 3.' },
+      hinweise: { uk: 'Falls am Sonntag der Schwellentest ansteht: Hack-Squat und Beinstrecker mit RIR 3.' },
     },
     {
       ab: '2027-01-11',
       hinweise: {
         'ok-a': 'Bei guter Erholung ab jetzt 1 Satz Seitheben mehr.',
         'ok-b': 'Bei guter Erholung ab jetzt 1 Satz Seitheben mehr.',
-        uk: 'Donnerstag ist Zone-2-Benchmark: Hip Squat und Beinstrecker mit RIR 3.',
+        uk: 'Donnerstag ist Zone-2-Benchmark: Hack-Squat und Beinstrecker mit RIR 3.',
       },
     },
   ],

@@ -11,7 +11,7 @@ const e = (name, g, h, o) => ({ name, g, h: h ? h.split(' ') : [], ...o });
 const kh = { kh: true }, bw = { bw: true }, ps = { ps: true }, warm = { warm: true }, lh = { warm: true, lh: true };
 
 export const LIB = [
-  // Übungen mit Figur und Anleitung stehen mit demselben Namen in figur.js (ohne Figur: Hip Squat)
+  // Übungen mit Figur und Anleitung stehen mit demselben Namen in figur.js
   e('Bankdrücken (Langhantel)', 'Brust', 'Schultern Trizeps', lh),
   e('Schrägbankdrücken KH (30°)', 'Brust', 'Schultern Trizeps', { ...kh, ...warm }),
   e('Schrägbank-Brustpresse (Maschine)', 'Brust', 'Schultern Trizeps'),
@@ -33,8 +33,7 @@ export const LIB = [
   e('Hammer-Curls', 'Bizeps', '', kh),
   e('Trizeps über Kopf am Seil', 'Trizeps', ''),
   e('Kniebeuge (Langhantel)', 'Quadrizeps', 'Gesäß Beinrückseite', lh),
-  e('Hackenschmidt', 'Quadrizeps', 'Gesäß', warm),
-  e('Hip Squat (Maschine)', 'Quadrizeps', 'Gesäß', warm),
+  e('Hack-Squat (Maschine)', 'Quadrizeps', 'Gesäß', warm),
   e('Beinpresse', 'Quadrizeps', 'Gesäß Beinrückseite', warm),
   e('Rumänisches Kreuzheben', 'Beinrückseite', 'Gesäß Rücken', lh),
   e('Beinbeuger sitzend', 'Beinrückseite', ''),
@@ -83,6 +82,7 @@ export const LIB = [
 
 export const libKey = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const MAP = new Map(LIB.map((x) => [libKey(x.name), x]));
+MAP.set('hackenschmidt', MAP.get('hack-squat (maschine)')); // früherer Name
 
 // Eintrag zu einem Übungsnamen, erst aus der Sammlung, dann aus den eigenen Übungen; sonst null
 export const libFind = (name, own) => MAP.get(libKey(name)) || (own || []).find((x) => libKey(x.name) === libKey(name)) || null;
