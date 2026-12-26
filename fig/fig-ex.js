@@ -783,12 +783,13 @@
     });
     return P;
   }
-  function poseAbduct(u, rig) {
+  function poseAdduct(u, rig) { return poseAbduct(1 - u, rig, 10, 36); }
+  function poseAbduct(u, rig, lo, hi) {
     var P = { legs: {}, arms: {} };
     P.pelvisPos = [0, rig.J.midHip[1], 555]; P.pelvisRot = rx(-10);
     var T = trunk(rig, P);
     SIDES.forEach(function (S) {
-      var s = rig.side[S], sx = s.sx, a = mix(5, 34, u);
+      var s = rig.side[S], sx = s.sx, a = mix(lo || 5, hi || 34, u);
       var R1 = mMul(rz(sx * a), rx(-80)), Hw = app(T.pel, s.hip), Kw = add(Hw, mVec(R1, sub(s.knee, s.hip))), R2 = mMul(rz(sx * a), rx(-8)), Aw = add(Kw, mVec(R2, sub(s.ankle, s.knee)));
       P.legs[S] = { foot: piv(rz(sx * a), s.ankle, Aw), pole: mVec(rz(sx * a), [0, -1, 1]) };
       P.arms[S] = ikArm(null, ext({ grip: [sx * 250, P.pelvisPos[1] - 250, 665], pole: [sx * 0.6, 1, 0.2] }, { handU: [0, -1, 0], handF: [0, 0, -1] }));
@@ -1110,6 +1111,11 @@
       props: function (B, rig) {
         seat(B, rig.J.midHip[1], 470, 170); backPad(B, 930, 1480, 105); handles(B, rig, 60);
         SIDES.forEach(function (S) { var s = rig.side[S]; B.box(add(s.knee, [s.sx * 88, 0, 60]), [24, 58, 95], null, 'pad', 'thigh' + S); });
+      } },
+    { id: 'adduct', pose: poseAdduct, yaw: -0.55, pitch: 0.2, cam: { cy: -200, cz: 640, zoom: 0.98 }, shadow: [0, -150, 360],
+      props: function (B, rig) {
+        seat(B, rig.J.midHip[1], 470, 170); backPad(B, 930, 1480, 105); handles(B, rig, 60);
+        SIDES.forEach(function (S) { var s = rig.side[S]; B.box(add(s.knee, [-s.sx * 78, 0, 50]), [16, 58, 80], null, 'pad', 'thigh' + S); });
       } },
     { id: 'kickback', pose: poseKickback, yaw: -2.0, cam: { cy: -120, cz: 780, zoom: 0.88 }, shadow: [0, 0, 330],
       props: function (B, rig) {

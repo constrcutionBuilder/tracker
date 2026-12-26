@@ -3,14 +3,14 @@ import {
   WD, ymd, parseYmd, today, addDays, wdName, mondayOf, weekDays, dm, isoWeek,
   num, fmt, mmss, esc, uid, clone, pad,
 } from './util.js';
-import { DEFAULT_PLAN, normalizePlan, parsePlanText } from './plan.js';
+import { DEFAULT_PLAN, normalizePlan, parsePlanText, unitsOf, upgradePlan, weekRule } from './plan.js';
 import { buildPdf } from './pdf.js';
 import { GROUPS, LIB, libKey, libFind, stepOf, suggestWeight, warmups } from './lib.js';
 import { parseTime, pace, paceText, cleanRun, runPrompt, parseRun } from './run.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -140,7 +140,7 @@ function lastTime(name, wo) {
 
 const range = (ex) => (ex.wdhMin === ex.wdhMax ? `${ex.wdhMin}` : `${ex.wdhMin}–${ex.wdhMax}`);
 const specText = (ex) =>
-  `${ex.saetze} × ${range(ex)}${ex.proSeite ? ' je Seite' : ''}${ex.rir ? `, RIR ${ex.rir}` : ''}, ${mmss(ex.pauseSek)} Pause`;
+  `${ex.optional ? 'Optional: ' : ''}${ex.saetze} × ${range(ex)}${ex.proSeite ? ' je Seite' : ''}${ex.rir ? `, RIR ${ex.rir}` : ''}, ${mmss(ex.pauseSek)} Pause`;
 const rirLabel = (v) => (v >= 4 ? '4+' : String(v));
 
 function fmtW(weight, ex, long) {
@@ -226,7 +226,7 @@ function weekAvg(ws) {
 // Pflicht-Einheiten erledigt + Lauf am Sonntag
 function weekStatus(ws) {
   const wos = weekWorkouts(ws);
-  const items = S.plan.einheiten.filter((u) => u.pflicht).map((u) => {
+  const items = unitsOf(S.plan, ws).filter((u) => u.pflicht).map((u) => {
     const w = wos.find((x) => x.unitId === u.id && x.finished);
     return { label: u.name + (w ? ` (${wdName(w.date)})` : ''), ok: !!w };
   });
@@ -654,8 +654,10 @@ function dayStrip(info, selectable) {
 function viewGym() {
   const t = today();
   const wos = weekWorkouts(S.weekStart);
+  const U = unitsOf(S.plan, S.weekStart);
+  const rule = weekRule(S.plan, S.weekStart);
   const strip = dayStrip((d, i) => {
-    const unit = S.plan.einheiten.find((u) => u.tag === WD[i]);
+    const unit = U.find((u) => u.tag === WD[i]);
     const dayWos = wos.filter((w) => w.date === d);
     return {
       tag: unit ? unit.kurz : '',
@@ -664,8 +666,8 @@ function viewGym() {
     };
   }, true);
 
-  const planned = S.plan.einheiten.find((u) => u.tag === wdName(S.selDay));
-  const cards = S.plan.einheiten
+  const planned = U.find((u) => u.tag === wdName(S.selDay));
+  const cards = U
     .map((u) => {
       const w = pickWorkout(u.id);
       let status, cls = '';
@@ -698,7 +700,8 @@ function viewGym() {
 
   const title = `${wdName(S.selDay)}, ${dm(S.selDay)}${S.selDay === t ? ' · Heute' : ''}`;
   const hint = planned ? `Geplant: ${planned.name}` : 'Kein Gym geplant';
-  return `${readyBanner()}${strip}
+  const ruleHtml = rule && (rule.titel || rule.hinweis) ? `<p class="note"><b>${esc(rule.titel)}</b><br>${esc(rule.hinweis)}</p>` : '';
+  return `${readyBanner()}${strip}${ruleHtml}
     <div class="sec-head"><h2>${title}</h2><span>${esc(hint)}</span></div>
     <div class="units">${cards}${orphans}</div>
     <div class="row"><button class="btn" data-act="library">Übungsbibliothek</button></div>`;
@@ -1321,7 +1324,7 @@ function adviceHtml(ex, sets) {
   }
   const why = {
     up: `letztes Mal in allen Sätzen ${ex.wdhMax} Wdh. geschafft`,
-    hold: `steigern, bis alle Sätze ${ex.wdhMax} Wdh. haben`,
+    hold: ex.leicht ? 'leichte Woche: nicht steigern, lieber etwas weniger' : `steigern, bis alle Sätze ${ex.wdhMax} Wdh. haben`,
     down: `letztes Mal in allen Sätzen unter ${ex.wdhMin} Wdh.`,
   }[a.why];
   return `<div class="ex-up ${a.why}"><b>Heute ${esc(fmtW(a.w, ex, true))}</b><span>${why}</span></div>`;
@@ -1557,13 +1560,13 @@ function openMuscles() {
     if (l) addSets(done, l, 1);
     else unknown[x.name] = (unknown[x.name] || 0) + 1;
   }
-  for (const u of S.plan.einheiten) for (const x of u.uebungen) {
+  for (const u of unitsOf(S.plan, S.weekStart)) if (u.tag || u.pflicht) for (const x of u.uebungen) {
     const l = libFind(x.name, S.lib.own);
     if (l) addSets(plan, l, x.saetze);
   }
   const max = Math.max(10, ...GROUPS.map((g) => Math.max(done[g] || 0, plan[g] || 0)));
   const pc = (v) => Math.round((v / max) * 1000) / 10;
-  const opt = S.plan.einheiten.filter((u) => !u.pflicht).map((u) => u.name);
+  const opt = unitsOf(S.plan, S.weekStart).filter((u) => !u.pflicht && u.tag).map((u) => u.name);
   const names = Object.keys(unknown);
   openSheet({
     html: () => `<h3>Sätze pro Muskelgruppe</h3>
@@ -1573,7 +1576,7 @@ function openMuscles() {
         const p = plan[g] || 0;
         return `<div class="mus-r"><span>${g}</span><b>${fmt(d)}<small> / ${fmt(p)}</small></b>
           <svg class="mus-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="p" width="${pc(p)}" height="10"/><rect class="d" width="${pc(d)}" height="10"/></svg>
-          ${p < 10 ? '<small class="mus-low">unter 10 geplant</small>' : ''}</div>`;
+          ${p < 10 && g !== 'Adduktoren' ? '<small class="mus-low">unter 10 geplant</small>' : ''}</div>`;
       }).join('')}</div>
       <div class="mus-leg"><span><i class="d"></i>erledigt</span><span><i class="p"></i>geplant</span></div>
       ${names.length ? `<div class="recent-h">Noch keinem Muskel zugeordnet</div>${names.map((n) => `<button class="lib-b" data-act="assign" data-n="${esc(n)}"><span class="lib-n"><b>${esc(n)}</b><small>${unknown[n]} ${unknown[n] === 1 ? 'Satz' : 'Sätze'} · antippen zum Zuordnen</small></span></button>`).join('')}` : ''}
@@ -2699,7 +2702,7 @@ const ACT = {
     render();
   },
   openUnit: (el) => {
-    const unit = S.plan.einheiten.find((u) => u.id === el.dataset.id);
+    let unit = unitsOf(S.plan, S.weekStart).find((u) => u.id === el.dataset.id);
     if (!unit) return;
     const existing = pickWorkout(unit.id);
     if (existing) return openWorkout(existing);
@@ -2709,6 +2712,7 @@ const ACT = {
       const same = S.workouts.find((w) => w.unitId === unit.id && w.date === date);
       if (!inWeek(date, S.weekStart)) S.weekStart = mondayOf(date);
       S.selDay = date;
+      unit = unitsOf(S.plan, S.weekStart).find((u) => u.id === unit.id) || unit; // es zählt die Woche des Trainings
       openWorkout(
         same || {
           id: uid(), date, manual, unitId: unit.id, unit: clone(unit),
@@ -3067,6 +3071,11 @@ async function loadData() {
   ]);
   S.lib = cleanLib(lib);
   S.plan = (plan && normalizePlan(plan).plan) || normalizePlan(DEFAULT_PLAN).plan;
+  const newer = upgradePlan(S.plan);
+  if (newer) {
+    S.plan = newer;
+    await db.kvSet('plan', newer);
+  }
   S.workouts = workouts;
   S.runs = runs.map((r) => ({ ...r, images: r.images || [] }));
   // Ältere Tages-Einträge haben noch keine Mahlzeiten

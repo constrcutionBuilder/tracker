@@ -63,6 +63,7 @@
     rdldb: { name: 'Rumänisches Kreuzheben KH', prim: HAM.concat(['gluteus maximus']), sec: ERECT.concat(['adductor magnus']), primText: 'Beinbeuger, großer Gesäßmuskel', secText: 'Rückenstrecker, großer Adduktor' },
     hipthrust: { name: 'Hip Thrust', prim: ['gluteus maximus'], sec: HAM.concat(['gluteus medius', 'adductor magnus']), primText: 'Großer Gesäßmuskel', secText: 'Beinbeuger, mittlerer Gesäßmuskel, großer Adduktor' },
     abduct: { name: 'Abduktoren (Maschine)', prim: ['gluteus medius', 'gluteus minimus'], sec: ['tensor fasciae latae', 'gluteus maximus', 'piriformis'], primText: 'Mittlerer und kleiner Gesäßmuskel', secText: 'Schenkelbindenspanner, großer Gesäßmuskel' },
+    adduct: { name: 'Adduktoren (Maschine)', prim: ['adductor magnus', 'adductor longus', 'adductor brevis', 'adductor minimus', 'gracilis'], sec: ['pectineus'], primText: 'Adduktoren (Innenseite Oberschenkel)', secText: 'Kammmuskel' },
     kickback: { name: 'Kickbacks am Kabel', prim: ['gluteus maximus'], sec: HAM.concat(['gluteus medius']), primText: 'Großer Gesäßmuskel', secText: 'Beinbeuger, mittlerer Gesäßmuskel' },
     seatcalf: { name: 'Wadenheben sitzend', prim: ['soleus'], sec: ['gastrocnemius', 'fibularis longus', 'tibialis posterior'], primText: 'Schollenmuskel', secText: 'Zwillingswadenmuskel, langer Wadenbeinmuskel' },
     presscalf: { name: 'Wadenheben an der Beinpresse', prim: ['gastrocnemius', 'soleus'], sec: ['fibularis longus', 'tibialis posterior'], primText: 'Zwillingswadenmuskel, Schollenmuskel', secText: 'Langer Wadenbeinmuskel' },

@@ -239,6 +239,10 @@
       ['Rücken an die Lehne, Griffe festhalten', 'Polster liegen außen an den Knien', 'Füße auf den Stützen'],
       ['Knie ruhig nach außen drücken', 'Außen kurz halten', 'Langsam zurück, Spannung halten'],
       ['Mit Schwung arbeiten', 'Gewicht zurückknallen lassen', 'Oberkörper mitbewegen']),
+    adduct: g(
+      ['Rücken an die Lehne, Griffe festhalten', 'Polster liegen innen an den Knien', 'Startweite nur so weit, wie es bequem geht'],
+      ['Knie ruhig zusammendrücken', 'Innen kurz halten', 'Langsam öffnen, Spannung halten'],
+      ['Mit Schwung arbeiten', 'Zu weit aufreißen lassen', 'Oberkörper mitbewegen']),
     kickback: g(
       ['Schlaufe am Fußgelenk, Seilzug ganz unten', 'Am Gerät festhalten, leicht nach vorn neigen', 'Standbein leicht gebeugt'],
       ['Bein aus der Hüfte nach hinten strecken', 'Hinten Gesäß kurz anspannen', 'Langsam nach vorn zurück'],

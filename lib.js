@@ -5,13 +5,13 @@
 // bw = Körpergewicht, ps = Wiederholungen je Seite, warm = schwere Grundübung mit Aufwärmsätzen,
 // lh = Langhantel (Aufwärmen beginnt mit der leeren Stange, 20 kg)
 
-export const GROUPS = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Quadrizeps', 'Beinrückseite', 'Gesäß', 'Waden', 'Bauch'];
+export const GROUPS = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Quadrizeps', 'Beinrückseite', 'Gesäß', 'Adduktoren', 'Waden', 'Bauch'];
 
 const e = (name, g, h, o) => ({ name, g, h: h ? h.split(' ') : [], ...o });
 const kh = { kh: true }, bw = { bw: true }, ps = { ps: true }, warm = { warm: true }, lh = { warm: true, lh: true };
 
 export const LIB = [
-  // Alle Übungen haben Figur und Anleitung; die Namen stehen genauso in figur.js
+  // Übungen mit Figur und Anleitung stehen mit demselben Namen in figur.js (ohne Figur: Hip Squat)
   e('Bankdrücken (Langhantel)', 'Brust', 'Schultern Trizeps', lh),
   e('Schrägbankdrücken KH (30°)', 'Brust', 'Schultern Trizeps', { ...kh, ...warm }),
   e('Schrägbank-Brustpresse (Maschine)', 'Brust', 'Schultern Trizeps'),
@@ -34,6 +34,7 @@ export const LIB = [
   e('Trizeps über Kopf am Seil', 'Trizeps', ''),
   e('Kniebeuge (Langhantel)', 'Quadrizeps', 'Gesäß Beinrückseite', lh),
   e('Hackenschmidt', 'Quadrizeps', 'Gesäß', warm),
+  e('Hip Squat (Maschine)', 'Quadrizeps', 'Gesäß', warm),
   e('Beinpresse', 'Quadrizeps', 'Gesäß Beinrückseite', warm),
   e('Rumänisches Kreuzheben', 'Beinrückseite', 'Gesäß Rücken', lh),
   e('Beinbeuger sitzend', 'Beinrückseite', ''),
@@ -51,6 +52,7 @@ export const LIB = [
   e('Kreuzheben (Langhantel)', 'Rücken', 'Beinrückseite Gesäß Quadrizeps', lh),
   e('Überzüge am Kabel', 'Rücken', ''),
   e('Rückenstrecker (Hyperextensions)', 'Rücken', 'Gesäß Beinrückseite', bw),
+  e('Rückenstrecker 45° mit Gewicht', 'Rücken', 'Gesäß Beinrückseite'),
   e('Schulterdrücken (Maschine)', 'Schultern', 'Trizeps', warm),
   e('Schulterdrücken (Langhantel)', 'Schultern', 'Trizeps', lh),
   e('Seitheben (Maschine)', 'Schultern', ''),
@@ -71,6 +73,7 @@ export const LIB = [
   e('Rumänisches Kreuzheben KH', 'Beinrückseite', 'Gesäß Rücken', { ...kh, ...warm }),
   e('Hip Thrust', 'Gesäß', 'Beinrückseite', lh),
   e('Abduktoren (Maschine)', 'Gesäß', ''),
+  e('Adduktoren (Maschine)', 'Adduktoren', ''),
   e('Kickbacks am Kabel', 'Gesäß', '', ps),
   e('Wadenheben sitzend', 'Waden', ''),
   e('Wadenheben an der Beinpresse', 'Waden', ''),
@@ -92,7 +95,7 @@ export function suggestWeight(ex, sets) {
   const w = sets.length ? sets[0].weight : null;
   if (w == null || w <= 0) return null;
   const r2 = (v) => Math.round(v * 100) / 100;
-  if (sets.length >= ex.saetze && sets.every((s) => s.reps >= ex.wdhMax && (s.weight ?? 0) >= w)) return { w: r2(w + stepOf(ex, w)), why: 'up' };
+  if (sets.length >= ex.saetze && sets.every((s) => s.reps >= ex.wdhMax && (s.weight ?? 0) >= w) && !ex.leicht) return { w: r2(w + stepOf(ex, w)), why: 'up' };
   const down = r2(w - stepOf(ex, w - 0.01));
   if (sets.every((s) => s.reps < ex.wdhMin) && down > 0) return { w: down, why: 'down' };
   return { w, why: 'hold' };

@@ -5,6 +5,7 @@ import { WD } from './util.js';
 
 export const DEFAULT_PLAN = {
   name: 'Phase 1: Aufbau (17.12.2026–19.01.2027)',
+  stand: '2026-12-26',
   lauftage: ['Do', 'So'],
   einheiten: [
     {
@@ -18,7 +19,7 @@ export const DEFAULT_PLAN = {
         { name: 'Bankdrücken (Langhantel)', saetze: 3, wdhMin: 6, wdhMax: 10, rir: '2', pauseSek: 150 },
         { name: 'Latzug (Obergriff)', saetze: 3, wdhMin: 8, wdhMax: 12, rir: '1–2', pauseSek: 120 },
         { name: 'Schrägbankdrücken KH (30°)', saetze: 3, wdhMin: 8, wdhMax: 12, rir: '1–2', pauseSek: 120, kurzhantel: true },
-        { name: 'Rudern am Kabel, sitzend', saetze: 3, wdhMin: 10, wdhMax: 12, rir: '1–2', pauseSek: 120 },
+        { name: 'Rudern am Kabel, sitzend', saetze: 3, wdhMin: 8, wdhMax: 12, rir: '1–2', pauseSek: 120 },
         { name: 'Seitheben KH', saetze: 3, wdhMin: 12, wdhMax: 20, rir: '0–1', pauseSek: 90, supersatz: 'A', kurzhantel: true },
         { name: 'Bizeps-Curl KH', saetze: 3, wdhMin: 8, wdhMax: 12, rir: '1', pauseSek: 90, supersatz: 'A', kurzhantel: true },
         { name: 'Cable Crunch', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1', pauseSek: 60 },
@@ -31,14 +32,15 @@ export const DEFAULT_PLAN = {
       untertitel: 'Beine/Bauch',
       tag: 'Di',
       pflicht: true,
-      hinweis: 'RIR bei Kniebeuge und Kreuzheben bewusst höher, damit die Beine am Donnerstag laufen können.',
       uebungen: [
-        { name: 'Kniebeuge (Langhantel)', alternativen: ['Hackenschmidt'], saetze: 3, wdhMin: 6, wdhMax: 10, rir: '2–3', pauseSek: 150 },
-        { name: 'Rumänisches Kreuzheben', saetze: 3, wdhMin: 8, wdhMax: 10, rir: '2–3', pauseSek: 150 },
-        { name: 'Beinpresse', saetze: 2, wdhMin: 10, wdhMax: 15, rir: '2', pauseSek: 120 },
-        { name: 'Beinbeuger sitzend', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1', pauseSek: 90 },
-        { name: 'Wadenheben', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1', pauseSek: 90, supersatz: 'A' },
-        { name: 'Ab-Wheel', saetze: 3, wdhMin: 6, wdhMax: 12, rir: '1–2', pauseSek: 90, supersatz: 'A', koerpergewicht: true },
+        { name: 'Hip Squat (Maschine)', saetze: 3, wdhMin: 6, wdhMax: 10, rir: '2', pauseSek: 150 },
+        { name: 'Rückenstrecker 45° mit Gewicht', saetze: 2, wdhMin: 8, wdhMax: 12, rir: '2', pauseSek: 90 },
+        { name: 'Beinbeuger liegend', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1', pauseSek: 90, supersatz: 'A' },
+        { name: 'Beinstrecker', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1–2', pauseSek: 90, supersatz: 'A' },
+        { name: 'Wadenheben', saetze: 3, wdhMin: 10, wdhMax: 15, rir: '1', pauseSek: 90, supersatz: 'B' },
+        { name: 'Ab-Wheel', alternativen: ['Cable Crunch', 'Crunch (Maschine)'], saetze: 3, wdhMin: 8, wdhMax: 15, rir: '1', pauseSek: 90, supersatz: 'B', koerpergewicht: true },
+        { name: 'Adduktoren (Maschine)', saetze: 2, wdhMin: 12, wdhMax: 20, rir: '1', pauseSek: 60, supersatz: 'C', optional: true },
+        { name: 'Abduktoren (Maschine)', saetze: 2, wdhMin: 12, wdhMax: 20, rir: '1', pauseSek: 60, supersatz: 'C', optional: true },
       ],
     },
     {
@@ -76,16 +78,39 @@ export const DEFAULT_PLAN = {
       ],
     },
   ],
+  // Wochen, die vom normalen Plan abweichen (ab = Montag). saetze = höchstens so viele Sätze je Übung,
+  // tage = anderer Tag je Einheit (null: entfällt), hinweise = Zusatz je Einheit
+  wochen: [
+    {
+      ab: '2026-12-28',
+      titel: 'Rückkehrwoche',
+      hinweis: 'Nur, wenn du beschwerdefrei bist. 2 Sätze pro Übung, RIR 3, Oberkörper C entfällt.',
+      saetze: 2,
+      rir: '3',
+      tage: { 'ok-c': null, 'ok-b': 'Sa' },
+      hinweise: { 'ok-a': 'Mit den neuen Gewichten arbeiten, z. B. Bankdrücken 55 kg und Seitheben eine Stufe leichter.', uk: 'Startwerte erfassen.' },
+    },
+    {
+      ab: '2027-01-04',
+      hinweise: { uk: 'Falls am Sonntag der Schwellentest ansteht: Hip Squat und Beinstrecker mit RIR 3.' },
+    },
+    {
+      ab: '2027-01-11',
+      hinweise: {
+        'ok-a': 'Bei guter Erholung ab jetzt 1 Satz Seitheben mehr.',
+        'ok-b': 'Bei guter Erholung ab jetzt 1 Satz Seitheben mehr.',
+        uk: 'Donnerstag ist Zone-2-Benchmark: Hip Squat und Beinstrecker mit RIR 3.',
+      },
+    },
+  ],
   laeufe: [
-    { datum: '2026-12-20', titel: 'Wiedereinstieg', inhalt: '20–25 min locker, flach' },
-    { datum: '2026-12-24', titel: 'locker', inhalt: '25 min flach (morgens)' },
-    { datum: '2026-12-27', titel: 'locker', inhalt: '35 min Standardrunde' },
-    { datum: '2026-12-31', titel: 'locker', inhalt: '30 min flach' },
-    { datum: '2027-01-03', titel: 'locker', inhalt: '35 min Standardrunde' },
-    { datum: '2027-01-07', titel: 'locker + Steigerungen', inhalt: '25 min, danach 4 × 20 s zügig (kein Sprint), 90 s gehen/traben dazwischen' },
-    { datum: '2027-01-10', titel: 'Schwellentest (nur mit Brustgurt)', inhalt: '10 min einlaufen, 30 min Test, 5–10 min auslaufen, flach' },
-    { datum: '2027-01-14', titel: 'Zone-2-Benchmark #1', inhalt: '30 min am Stück in Zone 2, flach, danach 5 min gehen' },
-    { datum: '2027-01-17', titel: 'locker lang', inhalt: '45 min, Standardrunde mit Schlenker' },
+    { datum: '2026-12-20', titel: 'Wiedereinstieg', inhalt: '16 min locker + 11,5 min schnell' },
+    { datum: '2026-12-31', titel: 'Wiedereinstieg', inhalt: '20–25 min locker, flach (nur wenn seit mindestens 2 Tagen beschwerdefrei)' },
+    { datum: '2027-01-03', titel: 'locker', inhalt: '30 min, Anstieg gehen, keine Steigerungen. Puls bis 156' },
+    { datum: '2027-01-07', titel: 'locker + Steigerungen', inhalt: '25–30 min, danach 4 × 20 s Steigerung, dazwischen 60–90 s gehen. Puls bis 156' },
+    { datum: '2027-01-10', titel: 'Schwellentest oder 35 min locker', inhalt: 'Test nur, wenn die Rückkehrwoche beschwerdefrei lief und sich die Läufe normal anfühlten: 30 min so schnell, wie gleichmäßig durchhaltbar, bei Minute 10 doppelt tippen. Sonst Test am 17.01.' },
+    { datum: '2027-01-14', titel: 'Zone-2-Benchmark #1', inhalt: '30 min am Stück in Zone 2, flach (Spanne aus dem Test, sonst 142–156), bei Minute 5 und 25 doppelt tippen, danach 5 min gehen' },
+    { datum: '2027-01-17', titel: '40–45 min locker + 4 Steigerungen oder Schwellentest', inhalt: 'Test, falls er am 10.01. nicht stattfand' },
   ],
 };
 
@@ -177,6 +202,8 @@ export function normalizePlan(raw) {
       if (x.kurzhantel) out.kurzhantel = true;
       if (x.koerpergewicht) out.koerpergewicht = true;
       if (x.proSeite) out.proSeite = true;
+      if (x.optional) out.optional = true;
+      if (x.leicht) out.leicht = true;
       if (Array.isArray(x.alternativen)) {
         const alt = x.alternativen.map(str).filter(Boolean);
         if (alt.length) out.alternativen = alt;
@@ -198,7 +225,20 @@ export function normalizePlan(raw) {
     .filter((l) => l && /^\d{4}-\d{2}-\d{2}$/.test(str(l.datum)))
     .map((l) => ({ datum: str(l.datum), titel: str(l.titel), inhalt: str(l.inhalt) }));
 
-  const plan = { name: str(raw.name) || 'Trainingsplan', lauftage, einheiten, laeufe };
+  const wochen = (Array.isArray(raw.wochen) ? raw.wochen : [])
+    .filter((w) => w && /^\d{4}-\d{2}-\d{2}$/.test(str(w.ab)))
+    .map((w) => {
+      const out = { ab: str(w.ab), titel: str(w.titel), hinweis: str(w.hinweis), tage: {}, hinweise: {} };
+      const n = Math.round(Number(w.saetze));
+      if (n >= 1) out.saetze = n;
+      if (str(w.rir)) out.rir = str(w.rir);
+      for (const [k, v] of Object.entries(w.tage || {})) if (ids.has(k)) out.tage[k] = normTag(v);
+      for (const [k, v] of Object.entries(w.hinweise || {})) if (ids.has(k) && str(v)) out.hinweise[k] = str(v);
+      return out;
+    });
+
+  const plan = { name: str(raw.name) || 'Trainingsplan', lauftage, einheiten, laeufe, wochen };
+  if (str(raw.stand)) plan.stand = str(raw.stand);
   return { plan: errors.length ? null : plan, errors };
 }
 
@@ -214,4 +254,36 @@ export function parsePlanText(text) {
     return { plan: null, errors: [`JSON ist nicht lesbar: ${e.message}`] };
   }
   return normalizePlan(raw);
+}
+
+// Die Einheiten, wie sie in der Woche ab Montag `mon` gelten (Abweichungen aus plan.wochen eingerechnet)
+export const weekRule = (plan, mon) => (plan.wochen || []).find((w) => w.ab === mon) || null;
+export function unitsOf(plan, mon) {
+  const w = weekRule(plan, mon);
+  if (!w) return plan.einheiten;
+  return plan.einheiten.map((u) => {
+    const out = { ...u };
+    if (u.id in w.tage) {
+      out.tag = w.tage[u.id];
+      if (!out.tag) { out.pflicht = false; out.untertitel = 'entfällt diese Woche'; }
+    }
+    const h = [w.saetze || w.rir ? [w.titel, w.hinweis].filter(Boolean).join(': ') : '', u.hinweis, w.hinweise[u.id]].filter(Boolean).join(' ');
+    if (h) out.hinweis = h;
+    if (w.saetze || w.rir) {
+      out.uebungen = u.uebungen.map((x) => ({ ...x, saetze: w.saetze ? Math.min(x.saetze, w.saetze) : x.saetze, rir: w.rir || x.rir, leicht: true }));
+    }
+    return out;
+  });
+}
+
+// Gespeicherter Stand von Phase 1 (z. B. nach einem dauerhaften Übungstausch) -> neuer Stand: Unterkörper, Läufe und
+// Wochen kommen neu, Änderungen an den Oberkörper-Einheiten bleiben. Andere Pläne bleiben unberührt (null).
+export function upgradePlan(plan) {
+  const D = normalizePlan(DEFAULT_PLAN).plan;
+  if (!/^Phase 1\b/.test(plan.name) || (plan.stand || '') >= D.stand || !plan.einheiten.some((u) => u.id === 'uk')) return null;
+  const einheiten = plan.einheiten.map((u) => {
+    if (u.id === 'uk') return D.einheiten.find((x) => x.id === 'uk');
+    return { ...u, uebungen: u.uebungen.map((x) => (x.name === 'Rudern am Kabel, sitzend' && x.wdhMin === 10 && x.wdhMax === 12 ? { ...x, wdhMin: 8 } : x)) };
+  });
+  return { ...plan, einheiten, lauftage: D.lauftage, laeufe: D.laeufe, wochen: D.wochen, stand: D.stand };
 }

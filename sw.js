@@ -3,14 +3,14 @@
 // Bei jeder neuen App-Version den Namen CACHE erhöhen: Dann lädt die App die neuen Dateien und
 // startet sich einmal selbst neu (siehe app.js), sodass ein Update schon beim ersten Öffnen ankommt.
 
-const CACHE = 'tracker-v15';
+const CACHE = 'tracker-v16';
 // Modell der Übungs-Figur (siehe figur.js, ca. 2,8 MB): eigener Speicher, der App-Updates überlebt. Der Dateiname
 // enthält die Version (fig/figur-v1.bin), die Datei ändert sich also nie – einmal geladen, kommt sie immer von hier.
 const FIG_CACHE = 'tracker-fig-v1';
 const isFigModel = (url) => url.origin === self.location.origin && /\/fig\/figur-[^/]+\.bin$/.test(url.pathname);
 // Kennungen der Übungen: zu jeder gibt es ein Vorschaubild fig/thumbs/<Kennung>.webp
 const FIG_IDS = ('bench latpull incline row lateral curl crunch squat hack rdl legpress legcurl calf wheel inclmach fly lat1 revfly face latcable hammer pullup latclose chestpress chestrow press triceps cablecurl kneeraise '
-  + 'benchdb inclbar pecdeck dips pushup bentrow onerow deadlift pullover hyper shmach shbar latmach revpec szcurl scott inclcurl pushrope pushbar french closebench legext bulgarian lunge goblet frontsquat lyingcurl rdldb hipthrust abduct kickback seatcalf presscalf crunchmach legraise').split(' ');
+  + 'benchdb inclbar pecdeck dips pushup bentrow onerow deadlift pullover hyper shmach shbar latmach revpec szcurl scott inclcurl pushrope pushbar french closebench legext bulgarian lunge goblet frontsquat lyingcurl rdldb hipthrust abduct adduct kickback seatcalf presscalf crunchmach legraise').split(' ');
 const ASSETS = [
   './',
   'index.html',
