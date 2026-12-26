@@ -10,7 +10,7 @@ import { parseTime, pace, paceText, cleanRun, runPrompt, parseRun } from './run.
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.4';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -31,6 +31,7 @@ const S = {
   dayStamp: today(), // um einen Datumswechsel zu bemerken, während die App offen ist
   wo: null,     // geöffnetes Training
   openEx: 0,
+  stat: 'gym',  // Bereich im Tab „Verlauf“: gym | runs | body
   anim: true,   // bewegte Figur der Übung in der geöffneten Karte zeigen
   awake: true,  // Bildschirm anlassen, solange ein laufendes Training offen ist
   backupAt: 0,  // Zeitpunkt des letzten gesicherten Backups (ms); 0 = noch nie
@@ -45,6 +46,7 @@ function saveUi() {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
       tab: S.tab,
+      stat: S.stat,
       view: S.view,
       woId: S.wo && !S.wo._draft ? S.wo.id : null,
       openEx: S.openEx,
@@ -60,7 +62,8 @@ function loadUi() {
   let u;
   try { u = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch {}
   if (!u) return;
-  if (['gym', 'runs', 'food'].includes(u.tab)) S.tab = u.tab;
+  if (['gym', 'runs', 'food', 'stats'].includes(u.tab)) S.tab = u.tab;
+  if (['gym', 'runs', 'body'].includes(u.stat)) S.stat = u.stat;
   if (u.anim === false) S.anim = false;
   if (u.awake === false) S.awake = false;
   if (Number.isFinite(u.backupAt) && u.backupAt > 0) S.backupAt = u.backupAt;
@@ -698,7 +701,7 @@ function viewGym() {
   return `${readyBanner()}${strip}
     <div class="sec-head"><h2>${title}</h2><span>${esc(hint)}</span></div>
     <div class="units">${cards}${orphans}</div>
-    <div class="row"><button class="btn" data-act="library">Übungsbibliothek</button><button class="btn" data-act="muscles">Sätze pro Muskel</button></div>`;
+    <div class="row"><button class="btn" data-act="library">Übungsbibliothek</button></div>`;
 }
 
 // Vorhandenes Training einer Einheit in der angezeigten Woche
@@ -730,7 +733,6 @@ function viewWorkout() {
     <div class="wo-timer ${running ? 'ticking' : ''}" id="woTimer">${timerText(wo)}</div>
   </div>`;
   if (wo.unit.hinweis) html += `<p class="note">${esc(wo.unit.hinweis)}</p>`;
-  if (U.some((_, k) => historyOf(exName(wo, k)).length)) html += '<button class="btn" data-act="unitHist">Gewichte im Überblick</button>';
 
   let i = 0;
   while (i < U.length) {
@@ -1129,18 +1131,6 @@ function diffText(d, unit) {
   return v === 0 ? 'unverändert' : `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}${unit}`;
 }
 
-// Reihe einer Übung: Gewicht im besten Satz je Einheit; bei Übungen ohne Gewicht die Wiederholungen
-function exSeries(i) {
-  const rows = historyOf(exName(S.wo, i)).slice(-HIST_MAX);
-  const hasW = rows.some((r) => r.top.weight != null);
-  return {
-    dates: rows.map((r) => r.w.date),
-    vals: rows.map((r) => (hasW ? r.top.weight ?? 0 : r.top.reps)),
-    unit: hasW ? ' kg' : ' Wdh.',
-    label: hasW ? 'Gewicht · bester Satz' : 'Wiederholungen · bester Satz',
-  };
-}
-
 // Diagramm mit Vergleich "erste Einheit → letzte Einheit"
 function sparkBody(q, title) {
   const z = q.vals.length - 1;
@@ -1150,26 +1140,6 @@ function sparkBody(q, title) {
     ${histChart(title, q.dates, q.vals, { unit: kg ? ' kg' : '', minStep: q.minStep || 1, mult: kg ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10], a11y: `${title}: ${q.vals.map((x, k) => `${dmy(q.dates[k])} ${fmt(x)}`).slice(-HIST_MAX).join(', ')}` })}`;
 }
 
-// Alle Übungen des offenen Trainings auf einen Blick
-function openUnitHist() {
-  const wo = S.wo;
-  openSheet({
-    html: () => `<h3>Gewichte im Überblick</h3>
-      <p class="mut">${esc(wo.unit.name)} · bester Satz je Einheit</p>
-      <div class="spark-list">${wo.unit.uebungen
-        .map((_, i) => {
-          const q = exSeries(i);
-          const name = `<span class="spark-n">${esc(exName(wo, i))}</span>`;
-          if (!q.vals.length) return `<div class="spark-b">${name}<small class="mut">noch kein Eintrag</small></div>`;
-          return `<button class="spark-b" data-act="one" data-i="${i}">${name}${sparkBody(q, q.label)}</button>`;
-        })
-        .join('')}</div>
-      <p class="mut small">Jedes Diagramm hat seinen eigenen Maßstab. Antippen zeigt alle Einheiten.</p>
-      <div class="sheet-btns"><button class="btn big" data-act="cancel">Schließen</button></div>`,
-    acts: { one: (el) => openHistory(Number(el.dataset.i)), cancel: () => closeSheet() },
-  });
-}
-
 // Körpergewicht (aus dem Ernährungs-Tab): Wiegungen der letzten 90 Tage
 function bodySeries() {
   const from = addDays(today(), -90);
@@ -1177,7 +1147,7 @@ function bodySeries() {
   return { dates, vals: dates.map((d) => S.days[d].weight), unit: ' kg' };
 }
 
-// Karte unter den Tagen im Ernährungs-Tab, ab zwei Wiegungen
+// Karte im Tab „Verlauf“, ab zwei Wiegungen
 function bodyCard() {
   const q = { ...bodySeries(), minStep: 0.5 };
   return q.vals.length < 2 ? '' : `<button class="spark-b" data-act="bodyHist"><span class="spark-n">Körpergewicht</span>${sparkBody(q, 'Morgengewicht in kg')}</button>`;
@@ -1207,7 +1177,16 @@ function openHistory(i) {
   const wo = S.wo;
   const base = wo.unit.uebungen[i];
   const name = exName(wo, i);
-  const ex = exNamed(base, name);
+  showHistory(name, exNamed(base, name));
+}
+
+// Verlauf nach Übungsname; die Vorgabe dazu kommt aus der letzten Einheit mit dieser Übung
+function openHistoryOf(name) {
+  const l = historyOf(name).pop();
+  if (l) showHistory(name, exNamed(l.w.unit.uebungen[l.sets[0].ex], name));
+}
+
+function showHistory(name, ex) {
   const all = historyOf(name);
   const rows = all.slice(-HIST_MAX);
   const n = rows.length;
@@ -1642,7 +1621,7 @@ function viewRuns() {
       </div>`;
     })
     .join('');
-  return `${readyBanner()}${strip}${rows}<button class="btn primary big" data-act="addRun">Lauf hinzufügen</button>${kmCard()}`;
+  return `${readyBanner()}${strip}${rows}<button class="btn primary big" data-act="addRun">Lauf hinzufügen</button>`;
 }
 
 function runCard(r) {
@@ -1845,6 +1824,47 @@ function openRunSheet(run, date) {
   });
 }
 
+// ----- Verlauf: alle Auswertungen an einer Stelle
+
+const STATS = [['gym', 'Gym'], ['runs', 'Läufe'], ['body', 'Körper']];
+
+function viewStats() {
+  const seg = `<div class="seg seg3" role="group" aria-label="Bereich">${STATS.map(([k, l]) => `<button class="${S.stat === k ? 'on ja' : ''}" data-act="stat" data-v="${k}" aria-pressed="${S.stat === k}">${l}</button>`).join('')}</div>`;
+  const empty = (t) => `<div class="card"><p class="mut">${t}</p></div>`;
+  if (S.stat === 'runs') return seg + (kmCard() || empty('Sobald ein Lauf Kilometer hat, siehst du hier deine Wochenkilometer, Pace und Puls. Eintragen kannst du sie unter „Läufe“.'));
+  if (S.stat === 'body') return seg + (bodyCard() || empty('Die Kurve erscheint ab zwei Wiegungen. Dein Morgengewicht trägst du unter „Ernährung“ ein.'));
+  return `${seg}<button class="btn" data-act="muscles">Sätze pro Muskel, KW ${isoWeek(S.weekStart)}</button>${
+    statExercises() || empty('Nach deinem ersten eingetragenen Satz steht hier jede Übung mit ihrem Verlauf.')}`;
+}
+
+// Alle eingetragenen Übungen nach Muskelgruppe, mit erstem und letztem Bestwert; antippen öffnet den Verlauf
+function statExercises() {
+  const names = [...new Set(S.workouts.flatMap((w) => w.sets.map((x) => x.name)))];
+  const groups = new Map();
+  for (const name of names) {
+    const rows = historyOf(name);
+    const a = rows[0].top;
+    const z = rows[rows.length - 1].top;
+    const n = rows.length;
+    const kg = rows.some((r) => r.top.weight != null);
+    const v = (x) => (kg ? x.weight ?? 0 : x.reps);
+    const unit = kg ? ' kg' : ' Wdh.';
+    const f = figFor(name);
+    const g = (libFind(name, S.lib.own) || {}).g || 'Ohne Zuordnung';
+    const html = `<button class="lib-b" data-act="exHist" data-n="${esc(name)}">
+      ${f ? `<img class="ex-thumb" src="${esc(f.thumb)}" alt="" width="46" height="46" loading="lazy" decoding="async">` : '<span class="ex-thumb lib-no" aria-hidden="true">–</span>'}
+      <span class="lib-n"><b>${esc(name)}</b><small>${n} ${n === 1 ? 'Einheit' : 'Einheiten'} · zuletzt ${dmy(rows[n - 1].w.date)}</small></span>
+      <span class="recent-k">${esc(fmt(v(z)) + unit)}<small>${n > 1 ? esc(diffText(v(z) - v(a), unit)) : 'erste Einheit'}</small></span></button>`;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ name, html });
+  }
+  const pos = (g) => (GROUPS.includes(g) ? GROUPS.indexOf(g) : 99);
+  return [...groups]
+    .sort((x, y) => pos(x[0]) - pos(y[0]))
+    .map(([g, l]) => `<div class="recent-h">${esc(g)}</div><div class="lib-list">${l.sort((x, y) => x.name.localeCompare(y.name, 'de')).map((x) => x.html).join('')}</div>`)
+    .join('');
+}
+
 // ----- Ernährung & Gewicht
 
 const PROTEIN = [['ja', 'ja'], ['teilweise', 'teilw.'], ['nein', 'nein']];
@@ -1918,7 +1938,7 @@ function viewFood() {
     })
     .join('');
   return `${readyBanner()}<div class="card avg" id="avgCard">${avgHtml()}</div>
-    <div class="food-cols"><span>Tag</span><span>Morgengewicht</span><span>Protein-Ziel erreicht?</span></div>${rows}${bodyCard()}`;
+    <div class="food-cols"><span>Tag</span><span>Morgengewicht</span><span>Protein-Ziel erreicht?</span></div>${rows}`;
 }
 
 // ----- Mahlzeiten: Schätzung über die Claude-App (Prompt hinüber, Antwort zurück) oder von Hand
@@ -2607,7 +2627,7 @@ async function importBackup(file) {
 // ---------------------------------------------------------------- Rendern
 
 function render() {
-  const key = `${S.view}|${S.tab}|${S.wo ? 'wo' : ''}`;
+  const key = `${S.view}|${S.tab}|${S.tab === 'stats' ? S.stat : S.wo ? 'wo' : ''}`;
   const keepY = key === S.lastKey ? window.scrollY : 0;
   S.lastKey = key;
 
@@ -2616,6 +2636,7 @@ function render() {
   else if (S.view === 'settings') html = viewSettings();
   else if (S.tab === 'gym') html = S.wo ? viewWorkout() : viewGym();
   else if (S.tab === 'runs') html = viewRuns();
+  else if (S.tab === 'stats') html = viewStats();
   else html = viewFood();
   $('#main').innerHTML = html;
   mountFig(); // bewegte Figur wieder in die offene Übungskarte hängen (oder anhalten, wenn keine offen ist)
@@ -2731,7 +2752,8 @@ const ACT = {
   },
   figGuide: (el) => openGuide(el.dataset.fig, exName(S.wo, Number(el.dataset.i))),
   history: (el) => openHistory(Number(el.dataset.i)),
-  unitHist: () => openUnitHist(),
+  stat: (el) => { S.stat = el.dataset.v; render(); },
+  exHist: (el) => openHistoryOf(el.dataset.n),
   exNote: (el) => openNote(Number(el.dataset.i)),
   warmup: (el) => openWarmup(Number(el.dataset.i)),
   library: () => openLibrary(null),

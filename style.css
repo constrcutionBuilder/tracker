@@ -534,3 +534,8 @@ select { background: var(--s2); border: 1px solid var(--line); border-radius: 12
 .run-num span { display: flex; flex-direction: column; }
 .run-num b { font-size: 20px; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .run-num small { color: var(--mut); font-size: 12px; }
+
+/* ---------- Tab „Verlauf“ ---------- */
+.seg.seg3 { grid-template-columns: repeat(3, 1fr); flex: none; }
+.lib-b .recent-k { margin-left: auto; padding-left: 6px; }
+.lib-b .lib-n { flex: 1; }
