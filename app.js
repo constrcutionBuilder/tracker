@@ -10,7 +10,7 @@ import { parseTime, pace, paceText, cleanRun, runPrompt, parseRun } from './run.
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import { MEAL_CATS, buildPrompt, catByTime, claudeUrl, isPrompt, mealCat, parseAnswer } from './food.js';
 
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -2895,6 +2895,9 @@ const ACT = {
       msg.innerHTML = `<div class="err"><b>Plan nicht übernommen:</b><ul>${errors.slice(0, 8).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
       return;
     }
+    // Ab jetzt gilt der importierte Plan: Mit dem heutigen Stand ersetzt ihn upgradePlan() beim nächsten Start nicht
+    // durch den eingebauten. Erst ein später veröffentlichter Plan ist wieder neuer.
+    plan.stand = today();
     S.plan = plan;
     await db.kvSet('plan', plan);
     render();
