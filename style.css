@@ -510,9 +510,10 @@ select { background: var(--s2); border: 1px solid var(--line); border-radius: 12
 
 /* ---------- Ernährung: Umschalter, Tagesziele, Mahlzeiten ---------- */
 .sw { display: grid; grid-template-columns: 1fr 1fr; background: var(--s1); border: 1px solid var(--line); border-radius: 13px; padding: 3px; }
-.sw button { min-height: 42px; text-align: center; border-radius: 10px; font-weight: 650; font-size: 14.5px; color: var(--mut); }
+.sw button { min-height: 44px; text-align: center; border-radius: 10px; font-weight: 650; font-size: 14.5px; color: var(--mut); }
 .sw button.on { background: var(--s3); color: var(--tx); }
 #sheet .sw { background: var(--bg); }
+.sw.sw3 { grid-template-columns: repeat(3, 1fr); }
 .fbar { display: block; width: 100%; height: 7px; border-radius: 4px; background: var(--s3); stroke: none; overflow: hidden; }
 .fstrip .day { min-height: 66px; padding: 7px 6px 8px; }
 .fstrip .fbar { height: 4px; margin-top: 5px; }
@@ -611,6 +612,8 @@ select { background: var(--s2); border: 1px solid var(--line); border-radius: 12
 .dishes { display: flex; flex-direction: column; gap: 7px; }
 .dish { display: flex; align-items: center; gap: 8px; background: var(--s2); border-radius: 13px; padding-right: 7px; overflow: hidden; }
 .dish-b { min-height: 58px; }
+.dish.flat { min-height: 58px; padding: 6px 7px 6px 12px; }
+.pbtn { min-width: 52px; min-height: 44px; flex: none; text-align: center; border-radius: 11px; background: var(--s3); font-size: 16px; font-weight: 700; }
 .star { width: 20px; height: 20px; flex: none; color: var(--mut); }
 .star.on { color: var(--warn); fill: var(--warn); }
 .ph { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -6px 0 -12px; }

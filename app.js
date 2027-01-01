@@ -9,11 +9,11 @@ import { GROUPS, LIB, libKey, libFind, stepOf, suggestWeight, warmups } from './
 import { parseTime, pace, paceText, cleanRun, runPrompt, parseRun } from './run.js';
 import { figFor, figText, mountFig, prefetchFig, FIG_CREDIT } from './figur.js';
 import {
-  GOALS, MEAL_CATS, PORTIONS, buildPrompt, catByTime, claudeUrl, cleanFood, favKey, isPrompt, mealCat, onePortion,
+  GOALS, MEAL_CATS, MENU_MAX, PORTIONS, buildPrompt, catByTime, claudeUrl, cleanFood, favKey, isPrompt, mealCat, menuItem, onePortion,
   parseAnswer, portionOf, proteinAuto, proteinMeals, scaleMeal, sumMeals, trend,
 } from './food.js';
 
-const APP_VERSION = '2.7';
+const APP_VERSION = '2.8';
 const LS_KEY = 'tt-ui';
 const $ = (sel, el = document) => el.querySelector(sel);
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -25,7 +25,7 @@ const S = {
   workouts: [],
   runs: [],
   lib: { own: [], notes: {} }, // eigene Übungen [{ name, g, h, kh, bw }] und Notizen { Übungsname: Text }
-  food: { goals: {}, favs: [] }, // Tagesziele und Favoriten (siehe cleanFood in food.js)
+  food: { goals: {}, favs: [], menus: [] }, // Tagesziele, Favoriten und Menüs (siehe cleanFood in food.js)
   days: {},   // Datum -> { date, weight, protein, note, images, meals, kreatin }
   weeks: {},  // Montag -> { start, schlaf, stress, beschwerden, termine, sent, sentAt }
   tab: 'gym',
@@ -182,7 +182,7 @@ async function saveDay(date) {
   if (empty) { delete S.days[date]; await db.del('days', date); } else await db.put('days', r);
 }
 
-// Ziele und Favoriten speichern; erst nach dem Schreiben gelten sie auch in der Anzeige
+// Ziele, Favoriten und Menüs speichern; erst nach dem Schreiben gelten sie auch in der Anzeige
 async function saveFood(food) {
   try {
     await db.kvSet('food', food);
@@ -1896,6 +1896,7 @@ const CAT_ICON = {
 };
 const ICON = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M6 12h12"/>',
   check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>',
   star: '<path d="m12 3.500 2.600 5.400 5.900.8-4.300 4.100 1 5.900L12 16.900l-5.200 2.800 1-5.900L3.500 9.700l5.900-.8z"/>',
 };
@@ -2140,13 +2141,14 @@ function openCat(date, cat) {
   openSheet({
     html: () => `<h3>${catName(cat)}</h3><p class="mut">${wdName(date)}, ${dm(date)} · Antippen zum Bearbeiten</p>
       <div class="meals">${list.map((m) => mealRow(m)).join('')}</div>
-      <div class="sheet-btns"><button class="btn primary big" data-act="add">Mahlzeit hinzufügen</button><button class="btn big" data-act="cancel">Schließen</button></div>`,
+      <div class="sheet-btns"><button class="btn primary big" data-act="add">Mahlzeit hinzufügen</button><button class="btn big" data-act="toMenu">Als Menü speichern</button><button class="btn big" data-act="cancel">Schließen</button></div>`,
     acts: {
       editMeal: (el) => {
         const m = list.find((x) => x.id === el.dataset.id);
         if (m) openMealSheet(date, m);
       },
       add: () => openMealSheet(date, null, cat),
+      toMenu: () => openMealSheet(date, null, cat, list),
       cancel: () => closeSheet(),
     },
   });
@@ -2178,7 +2180,8 @@ function recentMeals(max) {
   return out;
 }
 
-function openMealSheet(date, meal, cat) {
+// from: Einträge, aus denen gleich ein neues Menü entstehen soll
+function openMealSheet(date, meal, cat, from) {
   const isNew = !meal;
   const recent = isNew ? recentMeals(8) : [];
   const wasFav = meal ? favOf(meal.name) : null;
@@ -2186,12 +2189,15 @@ function openMealSheet(date, meal, cat) {
   const m = isNew
     ? { name: '', kcal: '', protein: '', carbs: '', fat: '', note: '', cat: cat || catByTime(Date.now()) }
     : { name: meal.name, kcal: String(meal.kcal), protein: mf(meal.protein), carbs: mf(meal.carbs), fat: mf(meal.fat), note: meal.note || '', cat: mealCat(meal) };
-  let mode = isNew ? 'pick' : 'form'; // pick | portion | fav | paste | form
-  let tab = S.food.favs.length ? 'fav' : 'recent'; // Liste in „pick“
+  let mode = isNew ? 'pick' : 'form'; // pick | portion | fav | menu | menuEdit | paste | form
+  // Liste in „pick“: fav | menu | recent. Gibt es für diese Mahlzeit schon ein Menü, steht es gleich da.
+  let tab = S.food.menus.some((x) => x.cat === m.cat) ? 'menu' : S.food.favs.length ? 'fav' : S.food.menus.length ? 'menu' : 'recent';
   let all = false;                    // alle Favoriten zeigen, nicht nur die ersten
   let sel = null;                     // gewähltes Gericht für „portion“, Werte für eine Portion
   let factor = 1;
   let fv = null;                      // Eingaben beim Ändern eines Favoriten
+  let menu = null;                    // gewähltes Menü für „menu“
+  let mv = null;                      // Eingaben für „menuEdit“: { id (null = neu), name, cat, items }
   let favOn = !!wasFav;               // Haken „Als Favorit“ im Formular
   let est = isNew ? null : meal;      // Schätzung: Spanne, Sicherheit, Bestandteile
   let fresh = false;                  // gerade aus einer eingefügten Antwort übernommen
@@ -2262,20 +2268,20 @@ function openMealSheet(date, meal, cat) {
         <button class="btn big" data-act="cancel">${fresh ? 'Verwerfen' : 'Abbrechen'}</button>
       </div>`;
 
-  // Werte eines Favoriten oder einer früheren Mahlzeit eintragen, mal Anzahl der Portionen
-  const insert = async (out) => {
+  // Eine oder mehrere Mahlzeiten (Menü) zusammen eintragen: entweder alle oder keine
+  const insert = async (...outs) => {
     if (saving) return false; // doppelter Tipp
     saving = true;
     const r = dayRec(date);
     const before = r.meals;
     try {
-      r.meals = [...before, out];
+      r.meals = [...before, ...outs];
       await saveDay(date);
     } catch {
       // z. B. Speicher voll: nichts halb übernehmen, das Sheet bleibt offen
       r.meals = before;
       saving = false;
-      toast('Mahlzeit konnte nicht gespeichert werden');
+      toast(outs.length > 1 ? 'Menü konnte nicht gespeichert werden' : 'Mahlzeit konnte nicht gespeichert werden');
       return false;
     }
     closeSheet();
@@ -2291,6 +2297,86 @@ function openMealSheet(date, meal, cat) {
     const out = portioned(base, f);
     if (await insert(out)) toast(`${out.name} eingetragen${f === 1 ? '' : ` (${portionText(f)})`}`);
   };
+  // ----- Menüs: mehrere Gerichte, die zusammen eingetragen werden
+  const menuOuts = (x) => x.items.map((it) => portioned(it, portionOf(it)));
+  const addMenu = async (x) => {
+    const outs = menuOuts(x);
+    if (await insert(...outs)) toast(`${x.name} eingetragen (${nDishes(outs.length)})`);
+  };
+  const nDishes = (n) => `${n} ${n === 1 ? 'Gericht' : 'Gerichte'}`;
+  const menus = () => [...S.food.menus].sort((a, b) => (b.cat === m.cat) - (a.cat === m.cat) || a.name.localeCompare(b.name, 'de'));
+  const menuSum = (x) => sumMeals(x.items.map(menuItem));
+  const kcalP = (t) => `<span class="cat-k"><b>${kc(t.kcal)} kcal</b>${t.protein != null ? `<small>${atLeast(t, 'protein')}${gram(t.protein)} Protein</small>` : ''}</span>`;
+  // Gericht für ein Menü übernehmen: nur die Nährwerte für 1 Portion, die Portion steht daneben
+  const asItem = (x) => {
+    const b = onePortion(x);
+    const out = { name: b.name, kcal: b.kcal, source: b.source };
+    for (const [k] of MACROS) out[k] = b[k] ?? null;
+    if (portionOf(x) !== 1) out.portion = portionOf(x);
+    return out;
+  };
+  // Auswahl beim Zusammenstellen: Favoriten, dann zuletzt Gegessenes, jedes Gericht nur einmal
+  const choices = () => [
+    ...[...S.food.favs].sort((a, b) => (b.cat === m.cat) - (a.cat === m.cat) || a.name.localeCompare(b.name, 'de')),
+    ...recent.filter((x) => !favOf(x.name)).map(onePortion),
+  ];
+
+  const menuListHtml = () => {
+    const list = menus();
+    return `${list.length
+      ? `<div class="dishes">${list.map((x) => `<div class="dish"><button class="dish-b" data-act="menu" data-id="${esc(x.id)}"><span class="cat-n"><b>${esc(x.name)}</b><small>${esc(x.items.map((it) => it.name).join(', '))}</small></span>${kcalP(menuSum(x))}</button>
+          <button class="plus" data-act="menuQuick" data-id="${esc(x.id)}" aria-label="${esc(x.name)}: alles eintragen">${svg(ICON.plus)}</button></div>`).join('')}</div>
+        <p class="mut small">Plus trägt alle Gerichte des Menüs sofort ein. Auf den Namen tippen, um es anzusehen oder zu ändern.</p>`
+      : '<p class="mut">Ein Menü trägt mehrere Gerichte auf einmal ein, z. B. dein ganzes Frühstück.</p>'}
+      <button class="btn big" data-act="menuNew">Neues Menü zusammenstellen</button>`;
+  };
+
+  const menuHtml = () => {
+    const outs = menu.items.map(menuItem);
+    const t = sumMeals(outs);
+    return `<h3>${esc(menu.name)}</h3>
+      <p class="mut">${catName(m.cat)} · ${dayLine}</p>
+      <div class="dishes">${outs.map((x) => `<div class="dish flat"><span class="cat-n"><b>${esc(x.name)}</b><small>${portionText(portionOf(x))}</small></span>${kcalP(sumMeals([x]))}</div>`).join('')}</div>
+      <div class="pv"><b>${kc(t.kcal)}</b><span>kcal</span></div>
+      ${macroRow(t)}
+      ${afterHtml(outs)}
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="addMenu">Alles eintragen</button>
+        <button class="btn big" data-act="menuEdit">Menü ändern</button>
+        <button class="btn big" data-act="pick">Zurück</button>
+      </div>`;
+  };
+
+  const menuEditHtml = () => {
+    const list = choices();
+    const shown = all ? list : list.slice(0, 8);
+    const t = sumMeals(mv.items.map(menuItem));
+    return `<h3>${mv.id ? 'Menü ändern' : 'Neues Menü'}</h3>
+      <label class="fl">Name<input data-in="mn" value="${esc(mv.name)}" placeholder="z. B. Mein Frühstück" autocomplete="off" maxlength="60"></label>
+      <div class="fl">Steht oben bei
+        <div class="seg seg4" role="group" aria-label="Mahlzeit">${MEAL_CATS.map(([k, , short]) => `<button type="button" class="${mv.cat === k ? 'on' : ''}" data-act="menuCat" data-v="${k}" aria-pressed="${mv.cat === k}">${short}</button>`).join('')}</div>
+      </div>
+      <div class="more-h"><b>Im Menü</b><small>${t ? `${kc(t.kcal)} kcal${t.protein != null ? ` · ${atLeast(t, 'protein')}${gram(t.protein)} Protein` : ''}` : ''}</small></div>
+      ${mv.items.length
+        ? `<div class="dishes">${mv.items.map((x, i) => `<div class="dish flat"><span class="cat-n"><b>${esc(x.name)}</b><small>${kc(menuItem(x).kcal)} kcal</small></span>
+            <button class="pbtn" data-act="menuPortion" data-i="${i}" aria-label="${esc(x.name)}: ${portionText(portionOf(x))}, antippen zum Ändern">${PORTIONS.find(([f]) => f === portionOf(x))[1]}×</button>
+            <button class="ic" data-act="menuDrop" data-i="${i}" aria-label="${esc(x.name)} entfernen">${svg(ICON.minus)}</button></div>`).join('')}</div>
+          <p class="mut small">Auf 1× tippen, um die Portion zu ändern.</p>`
+        : '<p class="mut">Noch leer. Füge unten Gerichte hinzu.</p>'}
+      <b>Hinzufügen</b>
+      ${list.length
+        ? `<div class="dishes">${shown.map((x) => `<div class="dish flat"><span class="cat-n"><b>${esc(x.name)}</b><small>${kc(x.kcal)} kcal${x.protein != null ? ` · ${gram(x.protein)} Protein` : ''}</small></span>
+            <button class="plus" data-act="menuPut" data-id="${esc(x.id)}" aria-label="${esc(x.name)} ins Menü">${svg(ICON.plus)}</button></div>`).join('')}</div>
+          ${shown.length < list.length ? `<button class="link" data-act="all">Alle ${list.length} Gerichte zeigen</button>` : ''}`
+        : ''}
+      <p class="mut small">Hier stehen deine Favoriten und zuletzt gegessene Gerichte. Fehlt eines, trag es zuerst einmal als Mahlzeit ein.</p>
+      <div class="sheet-btns">
+        <button class="btn primary big" data-act="menuSave">Menü speichern</button>
+        ${mv.id ? '<button class="btn big danger" data-act="menuDel">Menü löschen</button>' : ''}
+        <button class="btn big" data-act="menuBack">${from ? 'Abbrechen' : 'Zurück'}</button>
+      </div>`;
+  };
+
   // Liste in „pick“: Favoriten (passende Art zuerst) oder zuletzt Gegessenes, immer auf eine Portion gerechnet
   const dishes = () =>
     tab === 'fav'
@@ -2311,13 +2397,13 @@ function openMealSheet(date, meal, cat) {
     const shown = tab === 'fav' && !all ? list.slice(0, 5) : list;
     const left = leftText();
     const empty = tab === 'fav'
-      ? 'Noch keine Favoriten. Tippe unter „Zuletzt gegessen“ auf ein Gericht und dann auf den Stern.'
+      ? 'Noch keine Favoriten. Tippe unter „Zuletzt“ auf ein Gericht und dann auf den Stern.'
       : 'Noch nichts eingetragen.';
     return `<h3>${catName(m.cat)}</h3>
         <p class="mut">${dayLine}${left ? ` · ${left}` : ''}</p>
-        ${S.food.favs.length || recent.length
-          ? `<div class="sw" role="group" aria-label="Liste">${[['fav', 'Favoriten'], ['recent', 'Zuletzt gegessen']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="list" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>
-            ${shown.length
+        ${S.food.favs.length || recent.length || S.food.menus.length
+          ? `<div class="sw sw3" role="group" aria-label="Liste">${[['menu', 'Menüs'], ['fav', 'Favoriten'], ['recent', 'Zuletzt']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="list" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>
+            ${tab === 'menu' ? menuListHtml() : shown.length
               ? `<div class="dishes">${shown.map((x) => `<div class="dish"><button class="dish-b" data-act="dish" data-id="${esc(x.id)}">${svg(ICON.star, favOf(x.name) ? 'star on' : 'star')}<span class="cat-n"><b>${esc(x.name)}</b><small>1 Portion</small></span><span class="cat-k"><b>${kc(x.kcal)} kcal</b>${x.protein != null ? `<small>${gram(x.protein)} Protein</small>` : ''}</span></button>
                   <button class="plus" data-act="quick" data-id="${esc(x.id)}" aria-label="${esc(x.name)}: 1 Portion eintragen">${svg(ICON.plus)}</button></div>`).join('')}</div>
                 ${shown.length < list.length ? `<button class="link" data-act="all">Alle ${list.length} Favoriten zeigen</button>` : ''}
@@ -2334,28 +2420,35 @@ function openMealSheet(date, meal, cat) {
         <p class="mut small">So geht es: In Claude das Foto anhängen und senden, dann die Antwort (Code-Block) kopieren und hier einfügen. Für einen Inkognito-Chat in Claude zuerst das Geist-Symbol antippen und den Prompt aus der Zwischenablage einfügen.</p>`;
   };
 
-  const portionHtml = () => {
+  const macroRow = (x) => `<div class="p3">${MACROS.map(([k, l]) => `<div><b>${x[k] == null ? '–' : `${x.part ? atLeast(x, k) : ''}${gram(x[k])}`}</b><small>${l}</small></div>`).join('')}</div>`;
+  // Kasten „Danach heute“: wie der Tag mit diesen Mahlzeiten aussieht
+  const afterHtml = (outs) => {
     const g = S.food.goals;
-    const out = portioned(sel, factor);
+    const add = outs.map((x) => ({ ...x, cat: m.cat }));
     const meals = S.days[date]?.meals || [];
     const was = sumMeals(meals) || { kcal: 0 };
-    const now = sumMeals([...meals, out]);
+    const now = sumMeals([...meals, ...add]);
     const line = [
       g.kcal == null ? `${kc(now.kcal)} kcal` : g.kcal >= now.kcal ? `noch ${kc(g.kcal - now.kcal)} kcal` : `${kc(now.kcal - g.kcal)} kcal über dem Ziel`,
       now.protein == null ? '' : g.protein == null ? `${gram(now.protein)} Protein` : g.protein > now.protein ? `noch ${gram(g.protein - now.protein)} Protein` : 'Protein-Ziel erreicht',
     ];
-    const n = g.meals != null && g.mealP != null ? proteinMeals([...meals, out], g.mealP) : 0;
+    const n = g.meals != null && g.mealP != null ? proteinMeals([...meals, ...add], g.mealP) : 0;
     const counts = n > 0 && n > proteinMeals(meals, g.mealP);
+    return `<div class="after"><small>Danach ${dayName(date)}</small>
+        ${g.kcal != null ? barSvg([['f-was', was.kcal / g.kcal], ['f-protein', (now.kcal - was.kcal) / g.kcal]]) : ''}
+        <p><b>${line[0]}</b>${line[1] ? ` · ${line[1]}` : ''}</p>
+        ${counts ? `<p class="good">${svg(ICON.check)}zählt als ${n}. Protein-Mahlzeit</p>` : ''}</div>`;
+  };
+
+  const portionHtml = () => {
+    const out = portioned(sel, factor);
     const fav = favOf(sel.name);
     return `<div class="ph"><h3>${esc(sel.name)}</h3><button class="ic" data-act="star" aria-pressed="${!!fav}" aria-label="${fav ? 'Aus den Favoriten entfernen' : 'Als Favorit merken'}">${svg(ICON.star, fav ? 'star on' : 'star')}</button></div>
       <p class="mut">${catName(m.cat)} · ${dayLine}</p>
       <div class="portions" role="group" aria-label="Portionen">${PORTIONS.map(([f, l]) => `<button class="${f === factor ? 'on' : ''}" data-act="factor" data-v="${f}" aria-pressed="${f === factor}" aria-label="${portionText(f)}">${l}</button>`).join('')}</div>
       <div class="pv"><b>${kc(out.kcal)}</b><span>kcal</span></div>
-      <div class="p3">${MACROS.map(([k, l]) => `<div><b>${out[k] == null ? '–' : gram(out[k])}</b><small>${l}</small></div>`).join('')}</div>
-      <div class="after"><small>Danach ${dayName(date)}</small>
-        ${g.kcal != null ? barSvg([['f-was', was.kcal / g.kcal], ['f-protein', out.kcal / g.kcal]]) : ''}
-        <p><b>${line[0]}</b>${line[1] ? ` · ${line[1]}` : ''}</p>
-        ${counts ? `<p class="good">${svg(ICON.check)}zählt als ${n}. Protein-Mahlzeit</p>` : ''}</div>
+      ${macroRow(out)}
+      ${afterHtml([out])}
       <div class="sheet-btns">
         <button class="btn primary big" data-act="addPortion">Eintragen</button>
         ${fav ? '<button class="btn big" data-act="favEdit">Werte des Favoriten ändern</button>' : ''}
@@ -2396,6 +2489,8 @@ function openMealSheet(date, meal, cat) {
       if (mode === 'form') return formHtml();
       if (mode === 'portion') return portionHtml();
       if (mode === 'fav') return favHtml();
+      if (mode === 'menu') return menuHtml();
+      if (mode === 'menuEdit') return menuEditHtml();
       if (mode === 'paste') {
         return `<h3>Antwort einfügen</h3>
           <p class="mut">${dayLine} · In Claude die Antwort kopieren (Code-Block) und hier einfügen</p>
@@ -2454,6 +2549,73 @@ function openMealSheet(date, meal, cat) {
         show('portion');
         toast('Favorit geändert');
       },
+      menuQuick: (el) => {
+        const x = S.food.menus.find((y) => y.id === el.dataset.id);
+        if (x) return addMenu(x);
+      },
+      addMenu: () => addMenu(menu),
+      menu: (el) => {
+        menu = S.food.menus.find((y) => y.id === el.dataset.id);
+        if (menu) show('menu');
+      },
+      menuNew: () => {
+        mv = { id: null, name: '', cat: m.cat, items: [] };
+        all = false;
+        show('menuEdit');
+      },
+      menuEdit: () => {
+        mv = clone(menu);
+        all = false;
+        show('menuEdit');
+      },
+      menuCat: (el) => { mv.cat = el.dataset.v; redrawSheet(); },
+      menuPut: (el) => {
+        const x = choices().find((y) => y.id === el.dataset.id);
+        if (!x) return;
+        if (mv.items.length >= MENU_MAX) return toast(`Höchstens ${MENU_MAX} Gerichte je Menü`);
+        mv.items.push(asItem(x));
+        // Die Liste darüber wächst: mitrollen, damit die Plus-Knöpfe unter dem Finger stehen bleiben
+        const sh = $('#sheet');
+        const h = sh.scrollHeight;
+        redrawSheet();
+        sh.scrollTop += sh.scrollHeight - h;
+        toast('Hinzugefügt');
+      },
+      menuPortion: (el) => {
+        const x = mv.items[Number(el.dataset.i)];
+        const fs = PORTIONS.map(([f]) => f);
+        const f = fs[(fs.indexOf(portionOf(x)) + 1) % fs.length];
+        if (f === 1) delete x.portion;
+        else x.portion = f;
+        redrawSheet();
+      },
+      menuDrop: (el) => { mv.items.splice(Number(el.dataset.i), 1); redrawSheet(); },
+      menuSave: async () => {
+        const name = mv.name.trim().slice(0, 60);
+        if (!name) return toast('Bitte einen Namen eintragen');
+        if (!mv.items.length) return toast('Bitte mindestens ein Gericht hinzufügen');
+        if (S.food.menus.some((y) => y.id !== mv.id && favKey(y.name) === favKey(name))) return toast('Ein Menü mit diesem Namen gibt es schon');
+        if (!mv.id && S.food.menus.length >= 50) return toast('Höchstens 50 Menüs');
+        if (saving) return; // doppelter Tipp
+        saving = true;
+        const x = { ...mv, id: mv.id || uid(), name };
+        const ok = await saveFood({ ...S.food, menus: mv.id ? S.food.menus.map((y) => (y.id === x.id ? x : y)) : [...S.food.menus, x] });
+        saving = false;
+        if (!ok || sheetCtx !== ctx) return;
+        toast('Menü gespeichert');
+        // Aus den Einträgen des Tages entstanden: Die Gerichte stehen dort schon
+        if (from) return closeSheet();
+        tab = 'menu';
+        menu = x;
+        show(mv.id ? 'menu' : 'pick');
+      },
+      menuDel: async (el) => {
+        if (!arm(el)) return;
+        if (!(await saveFood({ ...S.food, menus: S.food.menus.filter((y) => y.id !== mv.id) })) || sheetCtx !== ctx) return;
+        show('pick');
+        toast('Menü gelöscht');
+      },
+      menuBack: () => (from ? closeSheet() : show(mv.id ? 'menu' : 'pick')),
       paste: () => show('paste'),
       pick: () => show('pick'),
       fromClip: async () => {
@@ -2530,9 +2692,15 @@ function openMealSheet(date, meal, cat) {
       paste: (el) => { pasted = el.value; },
       mf: (el) => { m[el.dataset.f] = el.value; },
       fv: (el) => { fv[el.dataset.f] = el.value; },
+      mn: (el) => { mv.name = el.value; },
       favOn: (el) => { favOn = el.checked; },
     },
   };
+  if (from) {
+    mv = { id: null, name: '', cat: m.cat, items: from.slice(0, MENU_MAX).map(asItem) };
+    mode = 'menuEdit';
+    if (from.length > MENU_MAX) toast(`Ein Menü fasst höchstens ${MENU_MAX} Gerichte`);
+  }
   openSheet(ctx);
 }
 
@@ -2717,7 +2885,7 @@ function viewSettings() {
     <h2>Ernährung</h2>
     <p class="mut">${GOALS.some(([k]) => S.food.goals[k] != null)
       ? `Tagesziele: ${GOALS.slice(0, 4).filter(([k]) => S.food.goals[k] != null).map(([k, l, u]) => `${l} ${kc(S.food.goals[k])} ${u}`).join(' · ') || 'nur Protein-Mahlzeiten'}`
-      : 'Noch keine Tagesziele festgelegt.'}<br>Favoriten: ${S.food.favs.length}</p>
+      : 'Noch keine Tagesziele festgelegt.'}<br>Favoriten: ${S.food.favs.length} · Menüs: ${S.food.menus.length}</p>
     <button class="btn" data-act="openGoals">Tagesziele ändern</button>
   </div>
   <div class="card">
@@ -2973,8 +3141,8 @@ async function importBackup(file) {
     for (const st of STORES) await db.clear(st);
     if (clean.plan) await db.kvSet('plan', clean.plan);
     await db.kvSet('lib', clean.lib);
-    // Backups vor Version 2.7 enthalten keine Ziele und Favoriten: dann bleiben die vorhandenen
-    await db.kvSet('food', clean.food || S.food);
+    // Backups vor Version 2.7 enthalten keine Ziele und Favoriten, vor 2.8 keine Menüs: dann bleiben die vorhandenen
+    await db.kvSet('food', clean.food ? { ...clean.food, menus: data.food.menus ? clean.food.menus : S.food.menus } : S.food);
     await db.putAll('workouts', clean.workouts);
     await db.putAll('runs', clean.runs);
     await db.putAll('days', clean.days);

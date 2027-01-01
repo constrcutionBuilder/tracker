@@ -210,7 +210,26 @@ export const favKey = (name) => String(name || '').trim().toLowerCase();
 const r1 = (n) => Math.round(n * 10) / 10;
 const inRange = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
 
-// Gespeicherte oder aus einem Backup gelesene Ziele und Favoriten prüfen; Unbrauchbares entfällt
+const FOOD_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const cleanCat = (c) => (MEAL_CATS.some(([k]) => k === c) ? c : 'snack');
+
+// Ein Gericht (Werte für 1 Portion) prüfen; null = unbrauchbar
+function cleanDish(f) {
+  const name = str(f && f.name, 120);
+  const kcal = inRange(f && f.kcal, 0, 20000);
+  if (!name || kcal == null) return null;
+  const out = { name, kcal: Math.round(kcal), source: f.source === 'foto' ? 'foto' : 'manuell' };
+  for (const k of ['protein', 'carbs', 'fat']) out[k] = inRange(f[k], 0, 2000);
+  return out;
+}
+
+// Menü: { id, name, cat, items: [Gericht, dazu portion 0.5 | 1.5 | 2, wenn nicht genau eine] }
+export const MENU_MAX = 12; // Gerichte je Menü
+
+// Gericht eines Menüs mit den Werten der gewählten Portion
+export const menuItem = (x) => scaleMeal(x, portionOf(x));
+
+// Gespeicherte oder aus einem Backup gelesene Ziele, Favoriten und Menüs prüfen; Unbrauchbares entfällt
 export function cleanFood(x) {
   const goals = {};
   for (const [k, , , lo, hi] of GOALS) {
@@ -219,17 +238,29 @@ export function cleanFood(x) {
   }
   const favs = [];
   for (const f of Array.isArray(x && x.favs) ? x.favs : []) {
-    const name = str(f && f.name, 120);
-    const kcal = inRange(f && f.kcal, 0, 20000);
-    if (!name || kcal == null || typeof f.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(f.id)) continue;
-    if (favs.some((y) => y.id === f.id || favKey(y.name) === favKey(name))) continue;
-    const out = { id: f.id, name, kcal: Math.round(kcal), source: f.source === 'foto' ? 'foto' : 'manuell' };
-    for (const k of ['protein', 'carbs', 'fat']) out[k] = inRange(f[k], 0, 2000);
-    out.cat = MEAL_CATS.some(([k]) => k === f.cat) ? f.cat : 'snack';
-    favs.push(out);
+    const dish = cleanDish(f);
+    if (!dish || typeof f.id !== 'string' || !FOOD_ID.test(f.id)) continue;
+    if (favs.some((y) => y.id === f.id || favKey(y.name) === favKey(dish.name))) continue;
+    favs.push({ id: f.id, ...dish, cat: cleanCat(f.cat) });
     if (favs.length >= 200) break;
   }
-  return { goals, favs };
+  const menus = [];
+  for (const m of Array.isArray(x && x.menus) ? x.menus : []) {
+    const name = str(m && m.name, 60);
+    if (!name || typeof m.id !== 'string' || !FOOD_ID.test(m.id) || !Array.isArray(m.items)) continue;
+    if (menus.some((y) => y.id === m.id || favKey(y.name) === favKey(name))) continue;
+    const items = [];
+    for (const it of m.items.slice(0, MENU_MAX)) {
+      const dish = cleanDish(it);
+      if (!dish) continue;
+      if (portionOf(it) !== 1) dish.portion = portionOf(it);
+      items.push(dish);
+    }
+    if (!items.length) continue;
+    menus.push({ id: m.id, name, cat: cleanCat(m.cat), items });
+    if (menus.length >= 50) break;
+  }
+  return { goals, favs, menus };
 }
 
 // Portionen zur Auswahl: [Faktor, Anzeige]
