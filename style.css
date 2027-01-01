@@ -301,18 +301,6 @@ a.btn.primary { color: var(--acc-ink); }
 .th.add { width: 62px; height: 86px; border-radius: 9px; border: 1.5px dashed #56607a; display: grid; place-items: center; font-size: 30px; color: var(--mut); cursor: pointer; }
 
 /* ---------- Ernährung ---------- */
-.avg { gap: 0; }
-.avg small { color: var(--mut); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-.avg b { font-size: 34px; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.avg span { color: var(--mut); font-size: 13.5px; }
-.food-cols { display: grid; grid-template-columns: 44px 104px 1fr; gap: 8px; padding: 0 13px; font-size: 12px; font-weight: 650; color: var(--mut); }
-.food { padding: 10px 12px; gap: 8px; }
-.food.today { border-color: #5b6679; }
-.food-top { display: grid; grid-template-columns: 44px 104px 1fr; gap: 8px; align-items: center; }
-.food-day { display: flex; flex-direction: column; line-height: 1.15; }
-.food-day b { font-size: 17px; }
-.food.today .food-day b { color: var(--acc); }
-.food-day small { color: var(--mut); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .food-w { position: relative; }
 .food-w input { height: 50px; padding: 6px 30px 6px 8px; text-align: center; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .food-w span { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--mut); font-size: 12.5px; pointer-events: none; }
@@ -329,27 +317,15 @@ a.btn.primary { color: var(--acc-ink); }
 .seg4 button.on { background: var(--acc); }
 .food-bot { display: flex; gap: 8px; }
 .food-note { min-height: 44px; padding: 8px 12px; }
-/* Kalorien-Schnitt neben dem Gewichts-Schnitt */
-.avg2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.avg2 > div { display: flex; flex-direction: column; min-width: 0; }
-.avg2 b { font-size: 27px; white-space: nowrap; }
 
 /* ---------- Mahlzeiten ---------- */
 .meals { display: flex; flex-direction: column; gap: 6px; }
 .meal { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 12px; background: var(--s2); }
 .meal:active { background: var(--s3); }
-/* Überschrift je Art (Frühstück, Mittagessen …), rechts die Zwischensumme */
-.meal-cat { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 4px 0; color: var(--mut); font-size: 12px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
-.meal-cat:first-child { padding-top: 0; }
-.meal-cat small { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
 .meal-n { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .meal-n b { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meal-n small { color: var(--mut); font-size: 12px; }
 .meal-k { flex: none; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
-.meal-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.meal-tot { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; min-width: 0; padding-right: 2px; }
-.meal-tot b { font-size: 17px; font-variant-numeric: tabular-nums; }
-.meal-tot small { color: var(--mut); font-size: 12px; }
 /* Sheet: Schätzung mit Spanne und Bestandteilen */
 .est { display: flex; align-items: center; gap: 12px; background: var(--s2); border-radius: 12px; padding: 10px; }
 .est-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
@@ -453,14 +429,6 @@ details p { margin-top: 8px; }
 .chk input:disabled { opacity: 0.4; cursor: default; }
 .chk input:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 
-/* Mahlzeit hinzufügen: zuletzt Gegessenes */
-.recent { display: flex; flex-direction: column; gap: 6px; }
-.recent-h { color: var(--mut); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-.recent-b { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 12px; border-radius: 12px; background: var(--s2); border: 1px solid var(--line); text-align: left; }
-.recent-n { min-width: 0; display: flex; flex-direction: column; }
-.recent-n b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-n small, .recent-k small { color: var(--mut); font-size: 12px; font-weight: 500; }
-.recent-k { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 14.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* Check-in: Erinnerung ans Backup */
 .card.bk { border-color: var(--warn); }
@@ -539,3 +507,127 @@ select { background: var(--s2); border: 1px solid var(--line); border-radius: 12
 .seg.seg3 { grid-template-columns: repeat(3, 1fr); flex: none; }
 .lib-b .recent-k { margin-left: auto; padding-left: 6px; }
 .lib-b .lib-n { flex: 1; }
+
+/* ---------- Ernährung: Umschalter, Tagesziele, Mahlzeiten ---------- */
+.sw { display: grid; grid-template-columns: 1fr 1fr; background: var(--s1); border: 1px solid var(--line); border-radius: 13px; padding: 3px; }
+.sw button { min-height: 42px; text-align: center; border-radius: 10px; font-weight: 650; font-size: 14.5px; color: var(--mut); }
+.sw button.on { background: var(--s3); color: var(--tx); }
+#sheet .sw { background: var(--bg); }
+.fbar { display: block; width: 100%; height: 7px; border-radius: 4px; background: var(--s3); stroke: none; overflow: hidden; }
+.fstrip .day { min-height: 66px; padding: 7px 6px 8px; }
+.fstrip .fbar { height: 4px; margin-top: 5px; }
+.f-protein { fill: var(--acc); }
+.f-carbs { fill: var(--info); }
+.f-fat { fill: var(--warn); }
+.f-was { fill: var(--mut); }
+.card.hero { flex-direction: row; align-items: center; gap: 16px; }
+.ring { position: relative; width: 136px; height: 136px; flex: none; }
+.ring svg { width: 100%; height: 100%; stroke-width: 12; }
+.ring-b { stroke: var(--s3); }
+.ring-f { stroke: var(--acc); }
+.ring.over .ring-f { stroke: var(--warn); }
+.ring div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.ring b { font-size: 28px; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+.ring small { font-size: 12.5px; color: var(--mut); }
+.mbs { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+.mb { display: flex; flex-direction: column; gap: 3px; }
+.mb > div { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--mut); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mb b { color: var(--tx); }
+.goal-b { align-self: flex-start; min-height: 44px; margin: -8px 0 -12px; font-size: 12.5px; color: var(--mut); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #56607a; }
+.card.pm { flex-direction: row; align-items: center; justify-content: space-between; padding: 11px 14px; }
+.pm div { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.pm b { font-size: 15px; }
+.pm small { font-size: 12.5px; color: var(--mut); }
+.dots { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 110px; }
+.dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--s3); }
+.dots i.on { background: var(--acc); border-color: var(--acc); }
+.cats { background: var(--s1); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.cat { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+.cat + .cat { border-top: 1px solid var(--line); }
+.cat-b, .dish-b { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 7px 0 7px 12px; }
+.cat-b:active, .dish-b:active { background: var(--s2); }
+.cat-i { width: 34px; height: 34px; border-radius: 10px; background: var(--s2); display: grid; place-items: center; color: var(--mut); flex: none; }
+.cat-i svg { width: 19px; height: 19px; }
+.cat-n { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.cat-n b { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cat-n small { font-size: 12.5px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cat-k { flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.cat-k b { font-size: 15px; }
+.cat-k small { font-size: 12px; color: var(--mut); }
+.cat-k small.good, .good { color: var(--acc); }
+.plus { width: 46px; height: 46px; border-radius: 12px; background: var(--acc-dim); color: var(--acc); display: grid; place-items: center; flex: none; }
+.plus:active { background: rgba(180, 240, 74, 0.28); }
+.plus svg { width: 21px; height: 21px; stroke-width: 2.4; }
+.minis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card.mini { padding: 10px 13px; gap: 4px; justify-content: center; }
+.mini small { font-size: 12.5px; color: var(--mut); }
+.mini .food-w input { height: 44px; min-height: 44px; }
+.card.kr { flex-direction: row; align-items: center; justify-content: space-between; }
+.kr span { display: flex; flex-direction: column; line-height: 1.35; }
+.kr i, .krs i { width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--s3); display: grid; place-items: center; color: transparent; }
+.kr.on i, .krs .on i { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
+.kr svg, .krs svg { width: 18px; height: 18px; stroke-width: 2.8; }
+.more-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.more-h small { font-size: 12.5px; color: var(--mut); }
+/* Vorschlag der App (aus den Mahlzeiten berechnet): nur umrandet, damit die eigene Angabe deutlicher ist */
+.seg button.auto.ja { color: var(--acc); background: var(--acc-dim); }
+.seg button.auto.teilweise { color: var(--warn); background: rgba(255, 182, 72, 0.14); }
+.seg button.auto.nein { color: var(--bad); background: rgba(255, 107, 107, 0.14); }
+
+@media (max-width: 359px) {
+  .card.hero { gap: 12px; }
+  .ring { width: 104px; height: 104px; }
+  .ring b { font-size: 22px; }
+  .ring small { font-size: 11px; }
+}
+
+/* Wochenansicht */
+.tiles3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tiles3 div, .wh div { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.tiles3 small, .wh small { font-size: 12.5px; color: var(--mut); }
+.tiles3 b, .wh b { font-size: 21px; font-variant-numeric: tabular-nums; }
+.wh { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.wh span:not(.pill) { font-size: 12.5px; color: var(--mut); }
+.kchart, .wchart { display: block; width: 100%; height: auto; stroke: none; overflow: visible; }
+.kcol { fill: var(--acc); }
+.kcol.now { fill: #6f9a2c; }
+.kchart text { font-size: 10.5px; font-weight: 700; fill: var(--tx); }
+.kchart text.in { fill: var(--acc-ink); }
+.kbase { stroke: var(--line); stroke-width: 1; }
+.kgoal { stroke: var(--tx); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
+.kdays { display: grid; grid-template-columns: repeat(7, 1fr); margin: -8px 0; }
+.kdays button { min-height: 44px; text-align: center; font-size: 12.5px; color: var(--mut); }
+.kdays .on { color: var(--acc); font-weight: 700; }
+.wchart circle { fill: var(--mut); }
+.wchart text { font-size: 10.5px; fill: var(--mut); }
+.wtrend { stroke: var(--info); stroke-width: 2.5; }
+.wx { display: flex; justify-content: space-between; gap: 6px; font-size: 11.5px; color: var(--mut); }
+.card.sum { border-color: rgba(180, 240, 74, 0.45); background: var(--acc-dim); gap: 3px; }
+.sum p { font-size: 13.5px; color: #cfd6df; }
+.krs { display: grid; grid-template-columns: repeat(7, 1fr); }
+.krs button { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 56px; font-size: 12px; color: var(--mut); }
+
+/* Mahlzeit hinzufügen: Liste und Portion */
+.dishes { display: flex; flex-direction: column; gap: 7px; }
+.dish { display: flex; align-items: center; gap: 8px; background: var(--s2); border-radius: 13px; padding-right: 7px; overflow: hidden; }
+.dish-b { min-height: 58px; }
+.star { width: 20px; height: 20px; flex: none; color: var(--mut); }
+.star.on { color: var(--warn); fill: var(--warn); }
+.ph { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -6px 0 -12px; }
+.ph h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ph .star { width: 26px; height: 26px; }
+.portions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.portions button { min-height: 54px; text-align: center; font-size: 20px; font-weight: 700; background: var(--s2); border-radius: 13px; }
+.portions .on { background: var(--acc); color: var(--acc-ink); }
+.pv { display: flex; align-items: baseline; justify-content: center; gap: 7px; }
+.pv b { font-size: 44px; line-height: 1.1; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+.pv span { font-size: 18px; color: var(--mut); }
+.p3 { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; }
+.p3 div { display: flex; flex-direction: column; line-height: 1.3; }
+.p3 b { font-size: 18px; }
+.p3 small { font-size: 12.5px; color: var(--mut); }
+.after { display: flex; flex-direction: column; gap: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 11px 13px; font-size: 15px; }
+.after small { font-size: 12.5px; color: var(--mut); }
+.after .fbar { height: 9px; }
+.after .good { display: flex; align-items: center; gap: 6px; font-size: 13.5px; }
+.after .good svg { width: 16px; height: 16px; stroke-width: 2.6; }

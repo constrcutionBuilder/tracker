@@ -191,3 +191,111 @@ export function parseAnswer(text) {
   if (r) return r;
   return String(text || '').includes('{') ? null : parseLoose(text);
 }
+
+// ----- Tagesziele, Favoriten, Protein-Mahlzeiten (reine Rechenteile, ohne Anzeige und Speicher)
+
+// Tagesziele: [Feld, Name, Einheit, kleinster und größter Wert]. Alle sind freiwillig (null = kein Ziel).
+// meals und mealP gehören zusammen: "4 Mahlzeiten mit mindestens 35 g Protein".
+export const GOALS = [
+  ['kcal', 'Kalorien', 'kcal', 500, 10000],
+  ['protein', 'Protein', 'g', 10, 500],
+  ['carbs', 'Kohlenhydrate', 'g', 10, 1500],
+  ['fat', 'Fett', 'g', 10, 500],
+  ['meals', 'Mahlzeiten', 'pro Tag', 1, 10],
+  ['mealP', 'Protein je Mahlzeit', 'g', 5, 150],
+];
+
+export const favKey = (name) => String(name || '').trim().toLowerCase();
+
+const r1 = (n) => Math.round(n * 10) / 10;
+const inRange = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
+
+// Gespeicherte oder aus einem Backup gelesene Ziele und Favoriten prüfen; Unbrauchbares entfällt
+export function cleanFood(x) {
+  const goals = {};
+  for (const [k, , , lo, hi] of GOALS) {
+    const v = inRange(x && x.goals && x.goals[k], lo, hi);
+    goals[k] = v == null ? null : Math.round(v);
+  }
+  const favs = [];
+  for (const f of Array.isArray(x && x.favs) ? x.favs : []) {
+    const name = str(f && f.name, 120);
+    const kcal = inRange(f && f.kcal, 0, 20000);
+    if (!name || kcal == null || typeof f.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(f.id)) continue;
+    if (favs.some((y) => y.id === f.id || favKey(y.name) === favKey(name))) continue;
+    const out = { id: f.id, name, kcal: Math.round(kcal), source: f.source === 'foto' ? 'foto' : 'manuell' };
+    for (const k of ['protein', 'carbs', 'fat']) out[k] = inRange(f[k], 0, 2000);
+    out.cat = MEAL_CATS.some(([k]) => k === f.cat) ? f.cat : 'snack';
+    favs.push(out);
+    if (favs.length >= 200) break;
+  }
+  return { goals, favs };
+}
+
+// Portionen zur Auswahl: [Faktor, Anzeige]
+export const PORTIONS = [[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']];
+export const portionOf = (m) => (PORTIONS.some(([f]) => f === m.portion) ? m.portion : 1);
+
+// Nährwerte mit einem Faktor umrechnen (auch Spanne und Bestandteile einer Schätzung)
+export function scaleMeal(m, f) {
+  const out = { ...m, kcal: Math.round(m.kcal * f) };
+  for (const k of ['protein', 'carbs', 'fat']) out[k] = m[k] == null ? null : r1(m[k] * f);
+  for (const k of ['min', 'max']) if (m[k] != null) out[k] = Math.round(m[k] * f);
+  if (m.items) out.items = m.items.map((x) => ({ ...x, g: x.g == null ? null : Math.round(x.g * f), kcal: x.kcal == null ? null : Math.round(x.kcal * f) }));
+  return out;
+}
+
+// Eingetragene Mahlzeit auf eine Portion zurückrechnen
+export function onePortion(m) {
+  const p = portionOf(m);
+  const out = p === 1 ? { ...m } : scaleMeal(m, 1 / p);
+  delete out.portion;
+  return out;
+}
+
+// Summen mehrerer Mahlzeiten (null = keine). part[k]: Der Nährwert fehlt bei mindestens einer Mahlzeit.
+export function sumMeals(meals) {
+  if (!meals.length) return null;
+  const out = { kcal: meals.reduce((a, m) => a + m.kcal, 0), part: {}, est: meals.some((m) => m.source === 'foto') };
+  for (const k of ['protein', 'carbs', 'fat']) {
+    const w = meals.filter((m) => m[k] != null);
+    out[k] = w.length ? r1(w.reduce((a, m) => a + m[k], 0)) : null;
+    out.part[k] = w.length < meals.length;
+  }
+  return out;
+}
+
+// Wie viele Mahlzeiten haben mindestens min g Protein? Frühstück, Mittag- und Abendessen zählen je als
+// eine Mahlzeit, auch wenn sie aus mehreren Einträgen bestehen. Snacks zählen einzeln.
+export function proteinMeals(meals, min) {
+  let n = 0;
+  for (const [k] of MEAL_CATS) {
+    const p = meals.filter((m) => mealCat(m) === k).map((m) => m.protein || 0);
+    const whole = p.reduce((a, v) => a + v, 0) >= min ? 1 : 0;
+    n += k === 'snack' ? Math.max(whole, p.filter((v) => v >= min).length) : whole;
+  }
+  return n;
+}
+
+// Protein-Ziel aus den Mahlzeiten ableiten: 'ja' | 'teilweise' | 'nein' | null (nicht zu sagen).
+// Unter dem Ziel gibt es nur dann ein Urteil, wenn der Tag vollständig erfasst aussieht (mindestens 70 % der
+// Ziel-Kalorien, Protein überall angegeben) – sonst würde ein halb eingetragener Tag als "nein" gelten.
+export function proteinAuto(tot, goals) {
+  if (!tot || !goals.protein || tot.protein == null) return null;
+  const q = tot.protein / goals.protein;
+  if (q >= 0.95) return 'ja';
+  if (tot.part.protein || !goals.kcal || tot.kcal < goals.kcal * 0.7) return null;
+  return q >= 0.7 ? 'teilweise' : 'nein';
+}
+
+// Trendlinie (kleinste Quadrate) durch [Tag, Wert]: Steigung pro Tag und Wert an einer Stelle
+export function trend(pts) {
+  const n = pts.length;
+  if (n < 2) return null;
+  const mx = pts.reduce((a, p) => a + p[0], 0) / n;
+  const my = pts.reduce((a, p) => a + p[1], 0) / n;
+  const sxx = pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0);
+  if (!sxx) return null;
+  const k = pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / sxx;
+  return { k, at: (x) => my + k * (x - mx) };
+}
